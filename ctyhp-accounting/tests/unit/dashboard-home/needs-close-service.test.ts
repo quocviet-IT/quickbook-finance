@@ -39,7 +39,7 @@ vi.mock("@/lib/services/accounting-dashboard/close-readiness", () => ({
 
 import { getDashboardHome, getHomeClose, getHomeNeeds } from "@/lib/services/dashboard-home";
 import { createRequestMemo } from "@/lib/services/request-memo";
-import { fakeSupabase, type FakeHandlers } from "./fake-supabase";
+import { fakeSupabase, type FakeHandlers, type Query } from "./fake-supabase";
 
 const AS_OF = "2026-11-13";
 const USD = { code: "USD", decimals: 2 };
@@ -78,7 +78,8 @@ function handlers(over: FakeHandlers["rpc"] = {}): FakeHandlers {
     },
     tables: {
       acc_approval_request: () => ({ count: 3 }),
-      acc_accounting_period: () => ({ data: [{ period_end: "2026-09-30", fiscal_year: 2026 }], count: 2 }),
+      // A head count by fiscal year is the 3.0.47 read of whether the year has periods at all.
+      acc_accounting_period: (query) => (query.head ? { count: 12 } : { data: [{ period_end: "2026-09-30", fiscal_year: 2026 }], count: 2 }),
     },
   };
 }
@@ -102,14 +103,15 @@ describe("getHomeNeeds", () => {
       ["waiting", 37, "banking", "warning", "Code"],
       ["billsDueSoon", 1, "money-out", "warning", "Pay"],
       ["cardActivity", 14, "banking", "warning", "Reconcile"],
+      // September is more than a month behind on November 13: a warning since 3.0.47.
+      ["monthsOpen", 2, "banking", "warning", "Continue"],
       ["approvals", 3, "overview", "info", "Approve"],
-      ["monthsOpen", 2, "banking", "info", "Continue"],
     ]);
     const byKey = Object.fromEntries(report.needs.map((n) => [n.key, n]));
     expect(byKey.overdueInvoices.detail).toBe("$7,400.00 · oldest 97 days late");
     // The card's charges as its statement prints them: positive.
     expect(byKey.cardActivity.detail).toContain("$1,234.56 on 1 card");
-    expect(byKey.monthsOpen.detail).toBe("The oldest is September 2026");
+    expect(byKey.monthsOpen.detail).toBe("The oldest, September 2026, ended 44 days ago");
     // September is in this fiscal year, so the period close screen takes it.
     expect(byKey.monthsOpen.href).toBe("/accounting?mode=close");
     expect(report.note).toBeNull();
@@ -119,7 +121,7 @@ describe("getHomeNeeds", () => {
 
   it("is clear only about the checks that ran, and names those that could not", async () => {
     const { sb } = fakeSupabase(handlers({ acc_ap_ageing: () => ({ error: { message: "boom" } }), acc_ar_ageing: () => ({ data: [] }), acc_unreconciled_cards: () => ({ data: [{ card_count: 0, item_count: 0, amount_minor: 0 }] }) }));
-    const quiet = { ...handlers(), tables: { acc_approval_request: () => ({ count: 0 }), acc_accounting_period: () => ({ data: [], count: 0 }) } };
+    const quiet = { ...handlers(), tables: { acc_approval_request: () => ({ count: 0 }), acc_accounting_period: (query: Query) => (query.head ? { count: 12 } : { data: [], count: 0 }) } };
     const { sb: clearSb } = fakeSupabase({ ...quiet, rpc: { ...quiet.rpc, acc_ar_ageing: () => ({ data: [] }), acc_ap_ageing: () => ({ data: [] }), acc_unreconciled_cards: () => ({ data: [] }) } });
     const clear = await getHomeNeeds(clearSb, { asOf: AS_OF, baseCurrency: USD, fiscalStartMonth: 1, backups: true });
     expect(clear).toEqual({ needs: [], clear: "Nothing is waiting. Every check came back clear.", note: null });
@@ -128,6 +130,26 @@ describe("getHomeNeeds", () => {
     expect(partly.needs.map((n) => n.key)).not.toContain("billsOverdue");
     expect(partly.note).toBe("2 checks could not run just now, so overdue bills and bills due in the next 7 days are not counted here.");
     expect(partly.clear).toBe("Nothing is waiting among the checks that ran.");
+  });
+
+  it("says when this fiscal year has no accounting periods, from a head count of the year's periods (3.0.47)", async () => {
+    let asked: [string, string, unknown][] = [];
+    const { sb } = fakeSupabase({
+      ...handlers(),
+      tables: {
+        ...handlers().tables,
+        acc_accounting_period: (query) => {
+          if (query.head) {
+            asked = query.filters;
+            return { count: 0 };
+          }
+          return { data: [], count: 0 };
+        },
+      },
+    });
+    const report = await getHomeNeeds(sb, { asOf: AS_OF, baseCurrency: USD, fiscalStartMonth: 1, backups: false });
+    expect(asked).toEqual([["eq", "fiscal_year", 2026]]);
+    expect(report.needs.find((n) => n.key === "noPeriods")).toMatchObject({ title: "No accounting periods for 2026", href: "/settings/periods" });
   });
 
   it("counts every existing check unavailable when they could not be read at all", async () => {
@@ -203,6 +225,7 @@ describe("getHomeClose", () => {
       gateBlockers: null,
       history: [],
       medianDaysToClose: null,
+      daysPastEnd: null,
     };
     const { sb } = fakeSupabase({ tables: { acc_accounting_period: () => ({ error: { message: "boom" } }) } });
     const result = await getHomeClose(sb, { asOf: AS_OF });
@@ -222,6 +245,7 @@ describe("getHomeClose", () => {
       gateBlockers: null,
       history: [{ periodLabel: "2026-09", periodEnd: "2026-09-30", closedOn: "2026-10-08", daysToClose: 8 }],
       medianDaysToClose: null,
+      daysPastEnd: null,
     };
     const { sb } = fakeSupabase({});
     const result = await getHomeClose(sb, { asOf: AS_OF });
@@ -237,6 +261,7 @@ describe("getHomeClose", () => {
       complete: 1,
       applicable: 2,
       lastClosedLabel: "September 2026",
+      daysPastEnd: null,
     });
     // The checklist is asked about the page's day: October is overdue, November is current.
     expect(close.contexts[0]).toMatchObject({

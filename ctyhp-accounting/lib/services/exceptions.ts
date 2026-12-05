@@ -588,21 +588,27 @@ async function readReviewInput(
   units: ReviewThresholdUnits,
   unavailable: CheckKey[],
   reasons: Partial<Record<CheckKey, string>>,
+  wanted: ReadonlySet<CheckKey>,
 ): Promise<ReviewInput> {
-  const decimals = await readOr(unavailable, ["transferThrough", "roundJournal", "noAttachment"], 2, () => baseDecimals(sb));
+  /** A read for a check that was not asked for is not made, and its fallback stands. */
+  const readFor = <T,>(checks: readonly CheckKey[], fallback: T, run: () => Promise<T>): Promise<T> => {
+    const asked = checks.filter((check) => wanted.has(check));
+    return asked.length === 0 ? Promise.resolve(fallback) : readOr(unavailable, asked, fallback, run);
+  };
+  const decimals = await readFor(["transferThrough", "roundJournal", "noAttachment"], 2, () => baseDecimals(sb));
   const thresholds = reviewThresholds(units, decimals);
   const [chart, lines, customers, vendors, journal, reversed, canSeeDocuments] = await Promise.all([
-    readOr(unavailable, ["transferThrough"], [] as ReviewChartAccount[], () => chartTypes(sb)),
-    readOr(unavailable, ["transferThrough"], [] as ReviewBankLine[], () =>
+    readFor(["transferThrough"], [] as ReviewChartAccount[], () => chartTypes(sb)),
+    readFor(["transferThrough"], [] as ReviewBankLine[], () =>
       bankLinesBetween(sb, addDays(from, -TRANSFER_WINDOW_DAYS), addDays(to, TRANSFER_WINDOW_DAYS), thresholds.transferFloorMinor),
     ),
-    readOr(unavailable, ["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_customer")),
-    readOr(unavailable, ["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_vendor")),
-    readOr(unavailable, ["roundJournal"], [] as ReviewJournalLine[], () => manualJournalLines(sb, from, to)),
-    readOr(unavailable, ["roundJournal"], new Set<string>(), () => reversalEntryIds(sb)),
-    readOr(unavailable, ["noAttachment"], false, () => hasPermission(sb, "documents.read")),
+    readFor(["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_customer")),
+    readFor(["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_vendor")),
+    readFor(["roundJournal"], [] as ReviewJournalLine[], () => manualJournalLines(sb, from, to)),
+    readFor(["roundJournal"], new Set<string>(), () => reversalEntryIds(sb)),
+    readFor(["noAttachment"], false, () => hasPermission(sb, "documents.read")),
   ]);
-  if (!canSeeDocuments && !unavailable.includes("noAttachment")) {
+  if (wanted.has("noAttachment") && !canSeeDocuments && !unavailable.includes("noAttachment")) {
     unavailable.push("noAttachment");
     reasons.noAttachment = NO_DOCUMENTS_PERMISSION;
   }
@@ -612,7 +618,7 @@ async function readReviewInput(
     pairedLines.length === 0
       ? Promise.resolve([] as ReviewLinePosting[])
       : readOr(unavailable, ["transferThrough"], [] as ReviewLinePosting[], () => postingsFor(sb, pairedLines)),
-    unavailable.includes("noAttachment")
+    !wanted.has("noAttachment") || unavailable.includes("noAttachment")
       ? Promise.resolve([] as ReviewDocument[])
       : readOr(unavailable, ["noAttachment"], [] as ReviewDocument[], () => documentsFrom(sb, from, to, thresholds.noAttachmentMinor)),
   ]);
@@ -637,10 +643,13 @@ async function readReviewInput(
 
 export interface ExceptionReportOptions {
   /**
-   * Run the four checks added in 3.0.46 (the default). The Month-end close card
-   * reads none of them, so it leaves them out rather than wait for their reads.
+   * Which of the four checks added in 3.0.46 to run: all of them (the
+   * default, or true), none (false), or only those named. The Month-end close
+   * checklist asks for the transfer check alone (3.0.47) rather than wait for
+   * the reads of the other three. A check left out is unavailable, "left out
+   * of this summary".
    */
-  reviewChecks?: boolean;
+  reviewChecks?: boolean | readonly CheckKey[];
   /** The sizes the reader chose for the round-figure and attachment checks, in whole units. */
   thresholds?: Partial<ReviewThresholdUnits>;
 }
@@ -705,17 +714,23 @@ export async function getExceptionReport(
     lastReconciledDate: lastReconciled.get(b.id) ?? null,
   }));
 
-  if (options.reviewChecks === false) {
-    for (const check of REVIEW_CHECKS) {
-      if (!unavailable.includes(check)) unavailable.push(check);
-      reasons[check] = LEFT_OUT;
-    }
+  const wanted: ReadonlySet<CheckKey> = new Set(
+    options.reviewChecks === false
+      ? []
+      : Array.isArray(options.reviewChecks)
+        ? REVIEW_CHECKS.filter((check) => (options.reviewChecks as readonly CheckKey[]).includes(check))
+        : REVIEW_CHECKS,
+  );
+  for (const check of REVIEW_CHECKS) {
+    if (wanted.has(check)) continue;
+    if (!unavailable.includes(check)) unavailable.push(check);
+    reasons[check] = LEFT_OUT;
   }
   const reviewUnits: ReviewThresholdUnits = { ...DEFAULT_REVIEW_THRESHOLDS, ...(options.thresholds ?? {}) };
   const reviewInput: Promise<ReviewInput> =
-    options.reviewChecks === false
+    wanted.size === 0
       ? Promise.resolve({})
-      : readReviewInput(sb, from, to, bankAccounts, reviewUnits, unavailable, reasons);
+      : readReviewInput(sb, from, to, bankAccounts, reviewUnits, unavailable, reasons, wanted);
 
   const [refs, byMonth, statementAlerts, bankStanding, clearingStanding, statementOverrides, timeZone, reconciliationChanges, transferRows, review] = await Promise.all([
     readOr(unavailable, ["checkNumber", "duplicates"], [] as ExceptionPaymentRef[], () => paymentReferences(sb)),

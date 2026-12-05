@@ -82,6 +82,8 @@ export async function closePeriodAction(input: {
   periodId: string;
   reason: string;
   varianceNote: string | null;
+  /** Why the month may close with checklist steps outstanding (3.0.47); the service refuses without it. */
+  overrideNote?: string | null;
 }): Promise<PeriodActionResult> {
   const role = await getUserRole();
   if (!canWrite(role) || !(await holdsPermission("period.close"))) {
@@ -93,7 +95,7 @@ export async function closePeriodAction(input: {
   try {
     const sb = await createSupabaseServerClient();
     // The checklist as it stood goes with the close (2.84).
-    await closePeriodWithChecklist(sb, input.periodId, input.reason.trim(), input.varianceNote);
+    await closePeriodWithChecklist(sb, input.periodId, input.reason.trim(), input.varianceNote, input.overrideNote ?? null);
     revalidatePath("/accounting");
     revalidatePath("/reports/close-log");
     revalidatePath("/settings/periods");

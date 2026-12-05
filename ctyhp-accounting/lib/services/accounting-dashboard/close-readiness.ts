@@ -9,8 +9,10 @@ import {
   controlAccountStep,
   depreciationStep,
   draftDocumentsStep,
+  daysPastEnd,
   duplicatesStep,
   futureDatedStep,
+  transfersBookedStep,
   holdingAccountsStep,
   medianDaysToClose,
   reconciliationsAgreeStep,
@@ -57,6 +59,8 @@ export interface CloseReadiness {
   gateBlockers: string | null;
   history: CloseHistoryEntry[];
   medianDaysToClose: number | null;
+  /** Whole days since the period's last day, as of the company's today; null before it ends (3.0.47). */
+  daysPastEnd: number | null;
 }
 
 /**
@@ -117,9 +121,9 @@ export async function getCloseReadiness(
       // The rest of the design's month-end list (2.42). The Exception Report's
       // own reading of the period, so the checklist and the report cannot
       // disagree about duplicates, holding accounts or a changed reconciliation.
-      // The four checks added in 3.0.46 are not on the checklist, so their
-      // reads are left out rather than waited for.
-      getExceptionReport(sb, periodStart, periodEnd, context.asOf, { reviewChecks: false }),
+      // Of the four checks added in 3.0.46 only the transfer check is on the
+      // checklist (3.0.47); the other three are left out rather than waited for.
+      getExceptionReport(sb, periodStart, periodEnd, context.asOf, { reviewChecks: ["transferThrough"] }),
       // What the register says was due by the period end, not by today.
       listFixedAssets(sb, periodEnd),
       sb.from("acc_recurring_template").select("id", { count: "exact", head: true }).eq("status", "active"),
@@ -262,6 +266,18 @@ export async function getCloseReadiness(
   );
   steps.push(duplicatesStep({ periodStart, periodEnd, groups: ran("duplicates") ? report!.duplicates.length : null }));
   steps.push(futureDatedStep({ today: context.asOf, count: ran("futureDated") ? report!.futureDated.length : null }));
+  steps.push(
+    transfersBookedStep({
+      periodStart,
+      periodEnd,
+      transfers: ran("transferThrough")
+        ? report!.transferThrough.reduce(
+            (sum, group) => ({ count: sum.count + group.rows.length, amountMinor: sum.amountMinor + group.totalMinor }),
+            { count: 0, amountMinor: 0 },
+          )
+        : null,
+    }),
+  );
 
   const entries: CloseHistoryEntry[] = [];
   if (history.status === "fulfilled" && !history.value.error) {
@@ -286,6 +302,7 @@ export async function getCloseReadiness(
         : null,
     history: entries,
     medianDaysToClose: medianDaysToClose(entries),
+    daysPastEnd: daysPastEnd(period.periodEnd, context.asOf),
   };
 }
 

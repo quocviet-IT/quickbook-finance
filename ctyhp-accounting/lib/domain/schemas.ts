@@ -803,6 +803,8 @@ export const closePeriodSchema = z.object({
   reason: z.string().trim().min(1, "A reason is required").max(300),
   /** Required only when a control account does not tie out at the period end. */
   variance_note: z.string().trim().min(10, "Explain the difference in at least ten characters").optional(),
+  /** Required only when steps of the close checklist are outstanding (3.0.47): why the month may close anyway. */
+  override_note: z.string().trim().min(10, "Say why the month may close with steps outstanding, in at least ten characters").max(500).optional(),
 });
 export const reopenPeriodSchema = z.object({ reason: z.string().trim().min(1, "A reason is required").max(300) });
 

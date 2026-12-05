@@ -775,6 +775,20 @@ async function readMonthsOpen(sb: SupabaseClient, asOf: string, fiscalStartMonth
 }
 
 /**
+ * Whether the current fiscal year has no accounting periods at all (3.0.47).
+ * A count, never the rows: one request that says whether months can be closed.
+ */
+async function readNoPeriods(sb: SupabaseClient, asOf: string, fiscalStartMonth: number): Promise<HomeNeedFacts["noPeriods"]> {
+  const fiscalYear = fiscalYearForDate(asOf, fiscalStartMonth);
+  const { count, error } = await sb
+    .from("acc_accounting_period")
+    .select("id", { count: "exact", head: true })
+    .eq("fiscal_year", fiscalYear);
+  if (error) throw new DashboardHomeError(error.message);
+  return (count ?? 0) === 0 ? { fiscalYear } : null;
+}
+
+/**
  * Needs attention, streamed on its own: the Dashboard's existing checks
  * (`getAttentionChecks`) and the money in and out (`homeNeeds`). A check whose
  * read fails is named in the note and never counted as clear.
@@ -788,13 +802,14 @@ export async function getHomeNeeds(sb: SupabaseClient, input: HomeNeedsInput): P
       (value) => ({ ok: true as const, value }),
       () => ({ ok: false as const }),
     );
-  const [checks, ar, ap, cards, approvals, monthsOpen] = await Promise.all([
+  const [checks, ar, ap, cards, approvals, monthsOpen, noPeriods] = await Promise.all([
     settle(getAttentionChecks(sb, asOf, { backups })),
     settle(agingRead(sb, "receivables", asOf, memo)),
     settle(agingRead(sb, "payables", asOf, memo)),
     settle(readCardActivity(sb, asOf)),
     settle(readPendingApprovals(sb)),
     settle(readMonthsOpen(sb, asOf, fiscalStartMonth)),
+    settle(readNoPeriods(sb, asOf, fiscalStartMonth)),
   ]);
 
   const made = ATTENTION_KEYS.filter((key) => key !== "backup" || backups);
@@ -804,6 +819,7 @@ export async function getHomeNeeds(sb: SupabaseClient, input: HomeNeedsInput): P
   if (!cards.ok) unavailable.push("cardActivity");
   if (!approvals.ok) unavailable.push("approvals");
   if (!monthsOpen.ok) unavailable.push("monthsOpen");
+  if (!noPeriods.ok) unavailable.push("noPeriods");
 
   const facts: HomeNeedFacts = {
     asOf,
@@ -813,12 +829,13 @@ export async function getHomeNeeds(sb: SupabaseClient, input: HomeNeedsInput): P
     cardActivity: cards.ok ? cards.value : null,
     approvals: approvals.ok ? approvals.value : null,
     monthsOpen: monthsOpen.ok ? monthsOpen.value : null,
+    noPeriods: noPeriods.ok ? noPeriods.value : null,
     unavailable,
   };
   const existing = checks.ok ? dashboardNeeds(checks.value, money) : [];
   return {
     needs: homeNeeds(existing, facts, money),
-    clear: homeClearLine(unavailable, made.length + 6),
+    clear: homeClearLine(unavailable, made.length + 7),
     note: homeUnavailableNote(unavailable),
   };
 }
@@ -871,6 +888,7 @@ export async function getHomeClose(sb: SupabaseClient, input: { asOf: string }):
       complete: readiness.progress.complete,
       applicable: readiness.progress.applicable,
       lastClosedLabel: lastClosed ? monthYearLabel(lastClosed.periodEnd) : null,
+      daysPastEnd: readiness.daysPastEnd,
     },
     earlierOpen,
   };

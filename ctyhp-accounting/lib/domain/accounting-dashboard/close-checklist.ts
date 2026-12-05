@@ -528,6 +528,45 @@ export function duplicatesStep(input: {
   };
 }
 
+/**
+ * No transfer between the company's own bank accounts in the period was booked
+ * to income, an expense, a loan or equity (3.0.47): the Exception Report's
+ * question, asked of the month being closed. Booked that way a transfer
+ * inflates sales and costs, or runs a loan up and down. Never blocks: the
+ * pairing is by amount and date, and somebody has to look.
+ */
+export function transfersBookedStep(input: {
+  periodStart: string;
+  periodEnd: string;
+  /** How many and how much; null when the check could not run. */
+  transfers: { count: number; amountMinor: number } | null;
+}): CloseStep {
+  const base = {
+    key: "transfers-booked",
+    title: "Transfers are booked as transfers",
+    passCondition: `No money moved between your own bank accounts from ${formatDate(input.periodStart)} to ${formatDate(input.periodEnd)} is booked to income, an expense, a loan or equity.`,
+    blocksClose: false,
+    href: "/reports/exceptions",
+    workKey: null,
+  };
+  if (input.transfers === null) {
+    return { ...base, status: "unavailable", evidence: "The transfer check could not be run for this period." };
+  }
+  if (input.transfers.count === 0) {
+    return {
+      ...base,
+      status: "complete",
+      evidence: "No transfer between your own bank accounts in the period was booked to income, an expense, a loan or equity.",
+    };
+  }
+  const { count, amountMinor } = input.transfers;
+  return {
+    ...base,
+    status: "outstanding",
+    evidence: `${plural(count, "transfer")} between your own bank accounts, ${money(amountMinor)} in all, ${pluralWord(count, "was", "were")} booked to income, an expense, a loan or equity. The Exception Report lists them.`,
+  };
+}
+
 /** Nothing is dated after today, which is usually a slip in the year. */
 export function futureDatedStep(input: {
   today: string;
@@ -617,6 +656,15 @@ export function closeRecommendation(input: {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
+
+/**
+ * Whole days since a period's last day, as of `asOf`: null on or before it
+ * (3.0.47). "Ended 308 days ago" is said only of a month that has ended.
+ */
+export function daysPastEnd(periodEnd: string, asOf: string): number | null {
+  const days = daysBetween(asOf, periodEnd);
+  return days !== null && days > 0 ? days : null;
+}
 
 function daysBetween(later: string, earlier: string): number | null {
   const a = Date.parse(`${later}T00:00:00.000Z`);

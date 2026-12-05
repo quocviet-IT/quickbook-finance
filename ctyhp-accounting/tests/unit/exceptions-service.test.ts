@@ -741,6 +741,18 @@ describe("getExceptionReport: the four 3.0.46 checks' reads", () => {
     expect(report.noAttachment).toEqual([]);
   });
 
+  it("runs only the checks named, reading only their data (3.0.47)", async () => {
+    const calls: string[] = [];
+    const sb = fakeClient({ accounts: CHART, bankAccounts: [BANK, SAVINGS], bankLines: LINES, linePostings: [POSTED("t-out", "e-1"), POSTED("t-in", "e-2")] }, calls);
+    const report = await getExceptionReport(sb, FROM, TO, TODAY, { reviewChecks: ["transferThrough"] });
+    expect(report.transferThrough).toHaveLength(1);
+    expect([...report.unavailable].sort()).toEqual(["duplicateNames", "noAttachment", "roundJournal"]);
+    for (const table of ["acc_customer", "acc_vendor", "acc_bill", "acc_expense", "acc_document_attachment"]) {
+      expect(calls).not.toContain(table);
+    }
+    expect(calls).not.toContain("rpc:acc_has_permission");
+  });
+
   it("leaves the four out when asked, reading none of their data", async () => {
     const calls: string[] = [];
     const sb = fakeClient({}, calls);

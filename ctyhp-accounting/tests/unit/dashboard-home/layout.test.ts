@@ -67,12 +67,16 @@ describe("the presets", () => {
     }
   });
 
-  it("make Standard exactly the Overview before it could be changed", () => {
+  it("make Standard the Overview before it could be changed, with Month-end close shown (3.0.47)", () => {
     const standard = standardLayout();
-    expect(standard.shown).toEqual(["cash", "needs", "pnl", "expenses", "insights"]);
-    expect(standard.wide).toEqual(["cash"]);
-    expect(standard.order).toEqual(ALL);
+    expect(standard.shown).toEqual(["cash", "needs", "insights", "close", "pnl", "expenses"]);
+    expect(standard.wide).toEqual(["cash", "close", "pnl"]);
+    expect([...standard.order].sort()).toEqual([...ALL].sort());
     expect(isStandard(standard)).toBe(true);
+  });
+
+  it("show Month-end close in every preset (3.0.47)", () => {
+    for (const preset of HOME_PRESETS) expect(preset.layout.shown, preset.key).toContain("close");
   });
 
   it("fill every row: no preset leaves a gap at the end of a row", () => {
@@ -91,9 +95,9 @@ describe("the presets", () => {
 
   it("take Owner and Accountant from the approved mockup, Accountant reordered to fill its rows", () => {
     expect(presetLayout("owner")).toEqual({
-      order: ["cash", "insights", "pnl", "expenses", "invoices", "bills", "sales", "needs", "bank", "close", "watchlist", "payments", "aging", "activity"],
-      shown: ["cash", "insights", "pnl", "expenses", "sales"],
-      wide: ["cash"],
+      order: ["cash", "insights", "sales", "close", "pnl", "expenses", "invoices", "bills", "needs", "bank", "watchlist", "payments", "aging", "activity"],
+      shown: ["cash", "insights", "sales", "close", "pnl", "expenses"],
+      wide: ["cash", "close", "pnl"],
     });
     expect(presetLayout("accountant")).toEqual({
       order: ["bank", "needs", "close", "watchlist", "aging", "pnl", "cash", "expenses", "insights", "invoices", "bills", "sales", "payments", "activity"],
@@ -148,20 +152,20 @@ describe("normalizeOverview", () => {
 describe("editing a layout", () => {
   it("moves a card one place, and leaves it at either end", () => {
     const standard = standardLayout();
-    expect(moveWidget(standard, "needs", -1).order.slice(0, 3)).toEqual(["needs", "cash", "pnl"]);
-    expect(moveWidget(standard, "needs", 1).order.slice(0, 3)).toEqual(["cash", "pnl", "needs"]);
+    expect(moveWidget(standard, "needs", -1).order.slice(0, 3)).toEqual(["needs", "cash", "insights"]);
+    expect(moveWidget(standard, "needs", 1).order.slice(0, 3)).toEqual(["cash", "insights", "needs"]);
     expect(moveWidget(standard, "cash", -1)).toEqual(standard);
     expect(moveWidget(standard, "activity", 1)).toEqual(standard);
     // Shown follows the new order.
-    expect(moveWidget(standard, "needs", -1).shown).toEqual(["needs", "cash", "pnl", "expenses", "insights"]);
+    expect(moveWidget(standard, "needs", -1).shown).toEqual(["needs", "cash", "insights", "close", "pnl", "expenses"]);
     // The layout it was given is left alone.
     expect(standard).toEqual(standardLayout());
   });
 
   it("drops a dragged card just before the card it lands on, forwards or back", () => {
     const standard = standardLayout();
-    expect(moveWidgetBefore(standard, "insights", "needs").order.slice(0, 5)).toEqual(["cash", "insights", "needs", "pnl", "expenses"]);
-    expect(moveWidgetBefore(standard, "cash", "insights").order.slice(0, 5)).toEqual(["needs", "pnl", "expenses", "cash", "insights"]);
+    expect(moveWidgetBefore(standard, "insights", "needs").order.slice(0, 5)).toEqual(["cash", "insights", "needs", "close", "pnl"]);
+    expect(moveWidgetBefore(standard, "cash", "pnl").order.slice(0, 5)).toEqual(["needs", "insights", "close", "cash", "pnl"]);
     expect(moveWidgetBefore(standard, "cash", "cash")).toEqual(standard);
     wellFormed(moveWidgetBefore(standard, "activity", "cash"));
   });
@@ -169,12 +173,12 @@ describe("editing a layout", () => {
   it("shows and hides a card, and makes it wide or narrow, keeping the order's order", () => {
     const standard = standardLayout();
     const withBank = toggleShown(standard, "bank");
-    expect(withBank.shown).toEqual(["cash", "needs", "pnl", "expenses", "insights", "bank"]);
+    expect(withBank.shown).toEqual(["cash", "needs", "insights", "close", "pnl", "expenses", "bank"]);
     expect(toggleShown(withBank, "bank").shown).toEqual(standard.shown);
     const watchFirst = toggleShown(moveWidgetBefore(standard, "watchlist", "cash"), "watchlist");
     expect(watchFirst.shown[0]).toBe("watchlist");
-    expect(toggleWide(standard, "cash").wide).toEqual([]);
-    expect(toggleWide(standard, "pnl").wide).toEqual(["cash", "pnl"]);
+    expect(toggleWide(standard, "cash").wide).toEqual(["close", "pnl"]);
+    expect(toggleWide(standard, "insights").wide).toEqual(["cash", "insights", "close", "pnl"]);
   });
 
   it("knows the same layout, and Standard, by cards rather than by how the lists were built", () => {
