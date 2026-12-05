@@ -23,12 +23,21 @@ export const SAVED_REPORT_SOURCES = [
 ] as const;
 export type SavedReportSource = (typeof SAVED_REPORT_SOURCES)[number];
 
-export const SAVED_REPORT_SOURCE_LABEL: Record<SavedReportSource, string> = {
+/**
+ * Every source a kept file can have. The sources above are the ones a person
+ * chooses when saving a file; a month-end pack (3.0.49) is kept by issuing it,
+ * and migration 0204 refuses that source to an upload.
+ */
+export const SAVED_REPORT_KINDS = [...SAVED_REPORT_SOURCES, "month_end_pack"] as const;
+export type SavedReportKind = (typeof SAVED_REPORT_KINDS)[number];
+
+export const SAVED_REPORT_SOURCE_LABEL: Record<SavedReportKind, string> = {
   quickbooks: "QuickBooks",
   wave: "Wave",
   bank: "Bank",
   spreadsheet: "Spreadsheet",
   other: "Other",
+  month_end_pack: "Month-end pack",
 };
 
 /**

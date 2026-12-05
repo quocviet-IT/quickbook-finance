@@ -110,13 +110,20 @@ export function packMonth(key: string, fiscalStartMonth: number): PackMonth {
 /**
  * The month a pack starts on: the oldest month that has ended and is still
  * open, which is the one being closed; without one, the month before today's.
+ *
+ * A month that ended before the books' first entry is skipped (3.0.49): a
+ * company whose periods start in January and whose first entry is in June
+ * would otherwise open on an empty January, every figure on the cover $0.00.
+ * `firstEntryDate` is the earliest posted entry's date, null when there is
+ * none — and then no open month has anything in it.
  */
 export function defaultPackMonth(
   periods: readonly { periodStart: string; periodEnd: string; status: string }[],
   today: string,
+  firstEntryDate: string | null,
 ): string {
   const open = periods
-    .filter((p) => p.status === "open" && p.periodEnd < today)
+    .filter((p) => p.status === "open" && p.periodEnd < today && firstEntryDate !== null && p.periodEnd >= firstEntryDate)
     .sort((a, b) => a.periodEnd.localeCompare(b.periodEnd))[0];
   if (open) return open.periodStart.slice(0, 7);
   const [year, month] = today.split("-").map(Number);
@@ -224,6 +231,57 @@ export function packChecks(figures: PackFigures): PackCheck[] {
 /** "Example-Co-Inc-month-end-pack-2026-10" */
 export function packFileName(companyName: string, monthKey: string): string {
   return sanitizeExportFileName(`${companyName.replace(/\./g, "")}-month-end-pack-${monthKey}`);
+}
+
+/* ------------------------------------------- named packs and issued packs */
+
+/** The longest name a pack can have; migration 0204 holds the same limit. */
+export const PACK_NAME_MAX = 80;
+
+/** How many issued packs the history shows at once, newest first. All are in Saved Reports. */
+export const ISSUED_PACKS_SHOWN = 100;
+
+/** A named set of reports (3.0.49), as the screen holds it. */
+export interface NamedPack {
+  id: string;
+  name: string;
+  reports: PackReportKey[];
+}
+
+/**
+ * Why a name cannot be given to a pack, or null when it can. `others` are
+ * the other live packs' names: two cannot share one, whatever its case.
+ */
+export function packNameProblem(name: string, others: readonly string[]): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "Give the pack a name.";
+  if (trimmed.length > PACK_NAME_MAX) return `A pack's name is ${PACK_NAME_MAX} characters or fewer.`;
+  const lower = trimmed.toLowerCase();
+  if (others.some((other) => other.trim().toLowerCase() === lower)) return `There is already a pack named "${trimmed}".`;
+  return null;
+}
+
+/** Whether two choices hold the same reports, in whatever order they were ticked. */
+export function sameReports(a: readonly string[], b: readonly string[]): boolean {
+  const x = packReportKeys(a);
+  const y = packReportKeys(b);
+  return x.length === y.length && x.every((key, i) => key === y[i]);
+}
+
+/** The title an issued pack is kept under in Saved Reports. */
+export function issueTitle(monthLabel: string, packName: string | null): string {
+  return `${packName ?? "Month-end pack"} · ${monthLabel}`;
+}
+
+/** The ties as an issue keeps them: what the cover printed. */
+export type IssuedCheck = Pick<PackCheck, "label" | "ties" | "differenceMinor">;
+
+/** How an issued pack's ties read in a list: a tone and a few words. */
+export function tiesSummary(checks: readonly IssuedCheck[]): { tone: "positive" | "warning" | "muted"; text: string } {
+  if (checks.length === 0) return { tone: "muted", text: "None to check" };
+  const out = checks.filter((c) => !c.ties).length;
+  if (out === 0) return { tone: "positive", text: checks.length === 1 ? "Ties" : `All ${checks.length} tie` };
+  return { tone: "warning", text: `${out} of ${checks.length} out` };
 }
 
 /* ------------------------------------------------- sheets only a pack prints */

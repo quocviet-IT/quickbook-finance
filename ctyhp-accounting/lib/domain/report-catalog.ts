@@ -156,7 +156,7 @@ export const REPORT_CATALOG: ReportDefinition[] = [
     id: "month-end-pack",
     title: "Month-end pack",
     description:
-      "The month's reports as one PDF: a cover that says how they tie, a contents page, and the month and basis on every page. Choose the reports once.",
+      "The month's reports as one PDF: a cover that says how they tie, a contents page, and the month and basis on every page. Name the sets you issue; every pack issued is kept.",
     href: "/reports/month-end-pack",
     group: "accounting",
   },
@@ -270,7 +270,7 @@ export const REPORT_CATALOG: ReportDefinition[] = [
     id: "saved-reports",
     title: "Saved Reports",
     description:
-      "Keep a report from QuickBooks, Wave, or a bank and read it here later. Saved reports never affect a balance.",
+      "Keep a report from QuickBooks, Wave, or a bank and read it here later, beside every month-end pack issued. Saved reports never affect a balance.",
     href: "/reports/saved",
     group: "accounting",
   },

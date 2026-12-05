@@ -26,6 +26,7 @@ import {
   reconciliationsInMonth,
   type PackCheck,
   type PackFigures,
+  type PackMonth,
   type PackReportKey,
 } from "@/lib/domain/month-end-pack";
 import { reconciliationListSheet } from "@/lib/domain/reconciliation-list";
@@ -66,6 +67,8 @@ export class MonthEndPackError extends Error {}
 
 export interface MonthEndPack {
   pdf: PackPdf;
+  /** The month the pack covers. */
+  month: PackMonth;
   fileName: string;
   checks: PackCheck[];
   /** Each report and whether it could be read. */
@@ -272,6 +275,7 @@ export async function buildMonthEndPack(
   });
   return {
     pdf,
+    month,
     fileName: packFileName(ctx.companyName, month.key),
     checks,
     sections: input.reports.map((key, i) => ({ key, title: packReportTitle(key), read: settled[i].status === "fulfilled" })),

@@ -68,6 +68,8 @@ export const ACTIVITY_ENTITIES: Record<
   acc_repayment_account: { entity: "Card or loan", href: "/banking/rules", category: "banking" },
   acc_related_company: { entity: "Related company", href: "/banking/rules", category: "banking" },
   acc_saved_report: { entity: "Saved report", href: "/reports/saved", category: "other" },
+  acc_month_end_pack: { entity: "Named month-end pack", href: "/reports/month-end-pack", category: "other" },
+  acc_month_end_pack_issue: { entity: "Month-end pack", href: "/reports/month-end-pack", category: "other" },
   acc_number_gap_note: { entity: "Number gap note", href: "/reports/number-sequence", category: "governance" },
   acc_backup: { entity: "Backup", href: "/settings/backups", category: "governance" },
 };
@@ -92,6 +94,8 @@ export const ACTIVITY_VERBS: Record<string, string> = {
   keep_statement_file: "Statement file kept",
   match_from_reconciliation: "Matched by reconciliation",
   "company.backup": "Backed up",
+  // A month-end pack issued and kept (0204).
+  issue: "Issued",
   mfa_reset: "Two-step sign-in reset",
   mfa_off: "Two-step sign-in turned off",
 };

@@ -48,6 +48,34 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "3.0.49",
+    date: "2026-12-05",
+    headline: "Every month-end pack issued is kept, and the sets of reports you issue can be named.",
+    changes: [
+      {
+        kind: "added",
+        title: "Each pack issued is kept",
+        detail:
+          "Pressing Build pack still downloads the PDF, and now also keeps it in Reports › Saved, under the source Month-end pack, exactly as it went out. Reports › Month-end pack lists every pack issued, newest first: the month, the named pack it came from, how many reports and pages, whether the ties on its cover held, who issued it and when, and a button to download it again. A pack that cannot be kept, such as one over the 10 MB Saved Reports holds, is still downloaded, and the screen says why it was not kept.",
+        route: "/reports/month-end-pack",
+      },
+      {
+        kind: "added",
+        title: "Named packs",
+        detail:
+          "Tick the reports you issue together and save them as a pack with a name, such as Board pack. Choosing the pack ticks its reports again. A pack can be renamed, given different reports or removed; packs already issued keep the name they were issued under. Naming a pack needs the Manage supporting documents permission, as issuing does.",
+        route: "/reports/month-end-pack",
+      },
+      {
+        kind: "changed",
+        title: "The month a pack opens on has entries in it",
+        detail:
+          "The screen opens on the oldest month that has ended and is still open, as before, but now skips any month before the books' first entry. A company whose accounting periods start before its first entry no longer opens on an empty month with every figure on the cover at $0.00.",
+        route: "/reports/month-end-pack",
+      },
+    ],
+  },
+  {
     version: "3.0.48",
     date: "2026-12-05",
     headline: "The month-end pack: a month's reports as one PDF, with a cover that says how they tie.",

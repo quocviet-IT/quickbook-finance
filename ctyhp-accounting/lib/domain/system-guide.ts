@@ -1176,7 +1176,8 @@ export const GUIDE_FLOWS: GuideFlow[] = [
           "in Settings › Permissions. After closing, the database itself refuses to post or void into that " +
           "period — the block is not just in the interface. When a step of the month's close checklist is not " +
           "done, closing asks why the month may close anyway and keeps that reason with the close. " +
-          "Reports › Month-end pack prints the month's reports as one PDF, with a cover that says how they tie.",
+          "Reports › Month-end pack prints the month's reports as one PDF, with a cover that says how they tie; " +
+          "each pack issued is kept in Reports › Saved, and a set of reports you issue often can be named.",
         screenshot: { src: "/guide/steps/period-close-4.webp", alt: "An open month's Close button on Accounting Periods, ringed in orange" },
       },
       {
