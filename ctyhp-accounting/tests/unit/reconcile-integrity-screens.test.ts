@@ -123,9 +123,9 @@ const correction = [
 const meta = { companyName: "Example Trading LLC", currencyCode: "USD", decimals: 2, from: "2026-01-01", to: "2026-09-30" };
 
 describe("Transfers cleared on one side only, through the report", () => {
-  it("is named once and counted among the thirteen", () => {
+  it("is named once and counted among the seventeen", () => {
     expect(CHECK_LABEL.transferOneSide).toBe("Transfers cleared on one side only");
-    expect(buildExceptionReport(emptyInput()).checksRun).toBe(13);
+    expect(buildExceptionReport(emptyInput()).checksRun).toBe(17);
   });
 
   it("fixture A: before the correction there is one question, naming the third account", () => {

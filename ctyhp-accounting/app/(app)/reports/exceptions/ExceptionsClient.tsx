@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Alert, Button, Space, Spin, Tag, type TableColumnsType } from "antd";
+import { Alert, Button, InputNumber, Space, Spin, Tag, type TableColumnsType } from "antd";
 import DataTable from "@/components/ui/DataTable";
 import { flexColumn, secondaryLine, type FlexColumnSpec } from "@/components/ui/columns";
 import ReportBar from "@/components/reports/ReportBar";
@@ -23,21 +23,28 @@ import { presetRange, type PeriodPreset } from "@/lib/domain/report-presets";
 import {
   CHECK_LABEL,
   clearingSentences,
+  DEFAULT_REVIEW_THRESHOLDS,
   exceptionReportSheet,
   paymentRefLabel,
   type CheckKey,
   type ClearingRow,
+  type DuplicateNameGroup,
   type ExceptionPaymentRef,
   type ExceptionReport,
   type HoldingRow,
   type IncomeNoCostRow,
+  type NoAttachmentRow,
   type NoLongerAgreeRow,
+  type ReviewThresholdUnits,
+  type RoundJournalRow,
   type StatementOverrideRow,
   type TransferOneSideRow,
+  type TransferThroughGroup,
   type TransactionListRow,
   type UnreconciledRow,
   type WrongWayRow,
 } from "@/lib/domain/exceptions";
+import { transferThroughCount, type ReviewParty, type TransferLeg, type TransferThroughRow } from "@/lib/domain/exception-review-checks";
 import { reconcileHref, type BelowZeroRow, type StatementBalanceRow } from "@/lib/domain/statement-alerts";
 import { CLEARING_WHY, CLEARING_FIFO_NOTE, LEFT_STANDING } from "@/lib/domain/clearing-accounts";
 import { ToneBadge } from "@/lib/design/tone";
@@ -64,6 +71,7 @@ import {
 import clearingStyles from "./clearing-table.module.css";
 import overridesStyles from "./overrides-table.module.css";
 import integrityStyles from "./integrity-tables.module.css";
+import thresholdStyles from "./thresholds.module.css";
 import { exceptionReportAction } from "./actions";
 
 /** A row of an entry table, with where it sits in its group of look-alikes. */
@@ -84,6 +92,50 @@ interface ClashTableRow {
   groupStart: boolean;
 }
 
+/** One customer or vendor of a name entered twice, with its group's kind on the group's first row. */
+interface NameTableRow {
+  key: string;
+  party: ReviewParty;
+  kind: DuplicateNameGroup["kind"];
+  /** "Customer" or "Vendor", on the first row of each group only. */
+  kindLabel: string | null;
+  groupStart: boolean;
+}
+
+/** Where the reader's two thresholds are remembered, in this browser only. */
+const THRESHOLDS_KEY = "onebook.exceptions.thresholds";
+
+/** The thresholds this browser last ran with, or the defaults. Never throws: storage may be blocked. */
+function storedThresholds(): ReviewThresholdUnits {
+  try {
+    const raw = window.localStorage.getItem(THRESHOLDS_KEY);
+    if (!raw) return DEFAULT_REVIEW_THRESHOLDS;
+    const parsed = JSON.parse(raw) as Partial<Record<keyof ReviewThresholdUnits, unknown>>;
+    const pick = (value: unknown, fallback: number) =>
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+    return {
+      roundJournal: pick(parsed.roundJournal, DEFAULT_REVIEW_THRESHOLDS.roundJournal),
+      noAttachment: pick(parsed.noAttachment, DEFAULT_REVIEW_THRESHOLDS.noAttachment),
+    };
+  } catch {
+    // Storage blocked or the saved value unreadable: the defaults are the honest answer.
+    return DEFAULT_REVIEW_THRESHOLDS;
+  }
+}
+
+/** A threshold as the bar shows it, "$5,000", and back. */
+const dollars = (value: number | string | undefined) =>
+  value === undefined || value === "" ? "" : `$${Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+const fromDollars = (text: string | undefined) => Number((text ?? "").replace(/[^0-9]/g, "") || 0);
+
+function rememberThresholds(value: ReviewThresholdUnits): void {
+  try {
+    window.localStorage.setItem(THRESHOLDS_KEY, JSON.stringify(value));
+  } catch {
+    // Remembering is a convenience; the report still runs with the value on screen.
+  }
+}
+
 /**
  * An elastic column that holds a sentence and wraps it, rather than cutting it.
  * An elastic column cuts with an ellipsis, and on a phone every DataTable cell
@@ -97,7 +149,7 @@ function sentenceColumn<T>(spec: FlexColumnSpec<T>) {
 /**
  * The Exception Report, laid out as the client's prototype lays it out
  * (`reportExceptions` in Accounting-System-v3.html): a period picker, the
- * report on paper under its heading, three figures, then the thirteen checks —
+ * report on paper under its heading, three figures, then the seventeen checks —
  * each with its question, why it matters, and what it found. Every section is
  * drawn, including the ones with nothing in them, because a reviewer has to see
  * that a check ran. Clicking a line opens the entry behind it in a side sheet.
@@ -136,17 +188,20 @@ export default function ExceptionsClient({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [openEntry, setOpenEntry] = useState<string | null>(null);
+  /** The two sizes the reader may change (3.0.46), in whole dollars; the server checks them again. */
+  const [thresholds, setThresholds] = useState<ReviewThresholdUnits>(DEFAULT_REVIEW_THRESHOLDS);
 
   const money = useCallback((minor: number) => formatMoney(minor, baseCurrency, baseDecimals), [baseCurrency, baseDecimals]);
 
-  const run = useCallback(async (f: string, t: string) => {
+  const run = useCallback(async (f: string, t: string, limits: ReviewThresholdUnits) => {
     if (f > t) {
       setError("The start date is after the end date.");
       return;
     }
     setLoading(true);
     setError(null);
-    const result = await exceptionReportAction(f, t);
+    rememberThresholds(limits);
+    const result = await exceptionReportAction(f, t, limits);
     setLoading(false);
     if (!result.ok || !result.data) {
       setError(result.error ?? "The report could not be produced.");
@@ -157,8 +212,13 @@ export default function ExceptionsClient({
   }, []);
 
   useEffect(() => {
+    // The thresholds this browser last ran with are read here, after hydration:
+    // the server cannot see them, and reading them while rendering would draw
+    // the bar differently on the server and in the browser.
+    const remembered = storedThresholds();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void run(initial.from, initial.to);
+    setThresholds(remembered);
+    void run(initial.from, initial.to, remembered);
     // Run once on arrival; afterwards a period choice or the Run button runs it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -169,7 +229,7 @@ export default function ExceptionsClient({
     const range = presetRange(key, ctx);
     setFrom(range.from);
     setTo(range.to);
-    void run(range.from, range.to);
+    void run(range.from, range.to, thresholds);
   };
 
   const sheet = useMemo(
@@ -260,7 +320,80 @@ export default function ExceptionsClient({
   /* ---------------------------------------------------------- sections */
 
   const state = (check: CheckKey, count: number): SectionState =>
-    report?.unavailable.includes(check) ? { kind: "unavailable" } : count > 0 ? { kind: "found", count } : { kind: "clear" };
+    report?.unavailable.includes(check)
+      ? { kind: "unavailable", reason: report.unavailableReasons?.[check] }
+      : count > 0
+        ? { kind: "found", count }
+        : { kind: "clear" };
+
+  /** An entry number that opens the entry, as the transfer table above does. */
+  const entryButton = (entryId: string, entryNumber: string) => (
+    <Button type="link" size="small" style={{ padding: 0, height: "auto" }} onClick={() => setOpenEntry(entryId)}>
+      {entryNumber}
+    </Button>
+  );
+
+  /** One side of a booked-through transfer: the bank account, then its entry or that it waits. */
+  const legCell = (leg: TransferLeg) => (
+    <span title={leg.description || undefined}>
+      {leg.accountName}
+      <br />
+      {leg.booking.kind === "waiting" ? (
+        <span className={styles.muted}>Not yet categorized</span>
+      ) : (
+        entryButton(leg.booking.entryId, leg.booking.entryNumber)
+      )}
+    </span>
+  );
+
+  const transferRowsTable = (rows: TransferThroughRow[]) => (
+    <DataTable<TransferThroughRow>
+      rowKey="key"
+      pagination={false}
+      dataSource={rows}
+      columns={[
+        {
+          title: "Date",
+          key: "date",
+          width: 124,
+          render: (_, row) => (
+            <span>
+              {formatDate(row.out.date)}
+              {row.in.date !== row.out.date ? (
+                <>
+                  <br />
+                  <span className={styles.muted}>in {formatDate(row.in.date)}</span>
+                </>
+              ) : null}
+            </span>
+          ),
+        },
+        { title: "Amount", key: "amount", width: COLUMN.MONEY_WIDE, align: "right", render: (_, row) => money(row.amountMinor) },
+        sentenceColumn<TransferThroughRow>({ title: "Out of", key: "out", render: (_, row) => legCell(row.out) }),
+        sentenceColumn<TransferThroughRow>({ title: "Into", key: "in", render: (_, row) => legCell(row.in) }),
+        sentenceColumn<TransferThroughRow>({
+          title: "Why it looks like a transfer",
+          key: "evidence",
+          render: (_, row) => {
+            const apart = row.daysApart === 0 ? "Same amount, same day" : `Same amount, ${plural(row.daysApart, "day")} apart`;
+            return (
+              <span>
+                {apart}
+                {row.sharedReference ? (
+                  <>
+                    <br />
+                    <span className={styles.muted}>
+                      Both lines carry <span className={styles.mono}>{row.sharedReference}</span>
+                    </span>
+                  </>
+                ) : null}
+              </span>
+            );
+          },
+        }),
+      ]}
+    />
+  );
 
   const body = (r: ExceptionReport): ReactNode => {
     const duplicateRows: EntryTableRow[] = r.duplicates.flatMap((g, gi) =>
@@ -286,6 +419,16 @@ export default function ExceptionsClient({
       times: null,
       groupStart: false,
     }));
+    const throughCount = transferThroughCount(r.transferThrough);
+    const nameRows: NameTableRow[] = r.duplicateNames.flatMap((g, gi) =>
+      g.parties.map((party, i) => ({
+        key: `${g.kind}:${party.id}`,
+        party,
+        kind: g.kind,
+        kindLabel: i === 0 ? (g.kind === "customer" ? "Customer" : "Vendor") : null,
+        groupStart: i === 0 && gi > 0,
+      })),
+    );
 
     return (
       <>
@@ -771,6 +914,137 @@ export default function ExceptionsClient({
             </div>
           ) : null}
         </ReportSection>
+
+        <ReportSection
+          title={CHECK_LABEL.transferThrough}
+          note={`${plural(throughCount, "transfer")} · ${plural(r.transferThrough.length, "group")} · from ${money(r.thresholds.transferFloorMinor)}`}
+          state={state("transferThrough", throughCount)}
+          why={`Money left one of your bank accounts and the same amount reached another of them within three days, but at least one side was booked to income, an expense, a loan or equity instead of to the other bank account. Booked that way, a transfer inflates sales and costs, or runs a loan up and down with money that never left the business. Grouped by how each side was booked: open a group to see its transfers, and click an entry number to open it. Pairs under ${money(r.thresholds.transferFloorMinor)} are left out, and a line that could pair with more than one other line is not guessed at.`}
+        >
+          <DataTable<TransferThroughGroup>
+            // Remounted per run, so a short list opens expanded and a long one starts folded.
+            key={`${ran.from}:${ran.to}:${throughCount}`}
+            rowKey="key"
+            pagination={false}
+            dataSource={r.transferThrough}
+            expandable={{
+              defaultExpandAllRows: throughCount <= 12,
+              expandedRowRender: (group) => transferRowsTable(group.rows),
+            }}
+            columns={[
+              sentenceColumn<TransferThroughGroup>({ title: "Money out booked to", key: "out", render: (_, g) => g.outLabel }),
+              sentenceColumn<TransferThroughGroup>({ title: "Money in booked to", key: "in", render: (_, g) => g.inLabel }),
+              { title: "Transfers", key: "count", width: COLUMN.QTY, align: "right", render: (_, g) => g.rows.length },
+              { title: "Total", key: "total", width: COLUMN.MONEY_WIDE, align: "right", render: (_, g) => money(g.totalMinor) },
+            ]}
+          />
+        </ReportSection>
+
+        <ReportSection
+          title={CHECK_LABEL.roundJournal}
+          note={`${plural(r.roundJournal.length, "entry", "entries")} · from ${money(r.thresholds.roundJournalMinor)}`}
+          state={state("roundJournal", r.roundJournal.length)}
+          why={`Posted manual journal entries for an exact multiple of ${money(r.thresholds.roundMinor)}, from ${money(r.thresholds.roundJournalMinor)}, that touch no bank, card or clearing account. An adjusting entry in a round figure is often an estimate, and each should say where its figure came from. Entries since reversed are left out. Change the starting amount in the bar above.`}
+        >
+          <DataTable<RoundJournalRow>
+            rowKey="entryId"
+            pagination={false}
+            dataSource={r.roundJournal}
+            rowClassName={() => styles.clickable}
+            onRow={(row) => ({ onClick: () => setOpenEntry(row.entryId), title: "Open this entry" })}
+            columns={[
+              { title: "Date", key: "date", width: 108, render: (_, row) => formatDate(row.entryDate) },
+              { title: "Entry", key: "entry", width: COLUMN.CODE, render: (_, row) => <span className={styles.mono}>{row.entryNumber}</span> },
+              flexColumn<RoundJournalRow>({
+                title: "Description",
+                key: "description",
+                render: (_, row) => <span title={row.description}>{row.description || "—"}</span>,
+              }),
+              flexColumn<RoundJournalRow>({
+                title: "Accounts",
+                key: "accounts",
+                render: (_, row) => (
+                  <span className={styles.muted} title={row.accounts.join(" / ")}>
+                    {row.accounts.join(" / ")}
+                  </span>
+                ),
+              }),
+              { title: "Amount", key: "amount", width: COLUMN.MONEY_WIDE, align: "right", render: (_, row) => money(row.amountMinor) },
+            ]}
+          />
+        </ReportSection>
+
+        <ReportSection
+          title={CHECK_LABEL.noAttachment}
+          note={`${plural(r.noAttachment.length, "document")} · from ${money(r.thresholds.noAttachmentMinor)}`}
+          state={state("noAttachment", r.noAttachment.length)}
+          why={`Posted bills and expenses from ${money(r.thresholds.noAttachmentMinor)} with no document attached. Without the vendor's invoice or the receipt there is nothing to show for the cost if it is ever questioned. Attach it on the bill or the expense. Change the starting amount in the bar above.`}
+        >
+          <DataTable<NoAttachmentRow>
+            rowKey={(row) => `${row.kind}:${row.id}`}
+            pagination={false}
+            dataSource={r.noAttachment}
+            rowClassName={(row) => (row.journalEntryId ? styles.clickable : "")}
+            onRow={(row) => ({
+              onClick: () => row.journalEntryId && setOpenEntry(row.journalEntryId),
+              title: row.journalEntryId ? "Open this entry" : undefined,
+            })}
+            columns={[
+              { title: "Date", key: "date", width: 108, render: (_, row) => formatDate(row.date) },
+              {
+                title: "Document",
+                key: "document",
+                width: 180,
+                // The number already says which ("BILL-000008"); the kind sits under it for a number that does not.
+                render: (_, row) => (
+                  <>
+                    <span className={styles.mono}>{row.number ?? "—"}</span>
+                    {secondaryLine(row.kind === "bill" ? "Bill" : "Expense")}
+                  </>
+                ),
+              },
+              flexColumn<NoAttachmentRow>({
+                title: "Vendor",
+                key: "vendor",
+                render: (_, row) => <span title={row.partyName}>{row.partyName || "—"}</span>,
+              }),
+              { title: "Amount", key: "amount", width: COLUMN.MONEY_WIDE, align: "right", render: (_, row) => money(row.totalMinor) },
+            ]}
+          />
+        </ReportSection>
+
+        <ReportSection
+          title={CHECK_LABEL.duplicateNames}
+          note={plural(r.duplicateNames.length, "name")}
+          state={state("duplicateNames", r.duplicateNames.length)}
+          why="Names that are the same once capitals, punctuation, spacing and endings such as Inc, LLC or Co are set aside. Two records for one business split its history between them, and a bill entered against each can be paid twice. A customer and a vendor with the same name are not listed: one business often both buys and sells."
+        >
+          <DataTable<NameTableRow>
+            rowKey="key"
+            pagination={false}
+            dataSource={nameRows}
+            rowClassName={(row) => (row.groupStart ? styles.groupStart : "")}
+            columns={[
+              { title: "Kind", key: "kind", width: 110, render: (_, row) => row.kindLabel ?? "" },
+              flexColumn<NameTableRow>({
+                title: "Name",
+                key: "name",
+                render: (_, row) =>
+                  row.kind === "customer" ? (
+                    <Link href={`/customers/${row.party.id}`}>{row.party.name}</Link>
+                  ) : (
+                    <span title={row.party.name}>{row.party.name}</span>
+                  ),
+              }),
+              {
+                title: "Status",
+                key: "status",
+                width: 110,
+                render: (_, row) => (row.party.isActive ? "Active" : <Tag>Inactive</Tag>),
+              },
+            ]}
+          />
+        </ReportSection>
       </>
     );
   };
@@ -797,7 +1071,11 @@ export default function ExceptionsClient({
               showIcon
               style={{ marginBottom: 20 }}
               title={`${report.unavailable.length} of ${plural(report.checksRun, "check")} could not be run`}
-              description={`${report.unavailable.map((c) => CHECK_LABEL[c]).join("; ")}. The rest of the report is complete. A check that could not run is not saying the books are clear — run the report again.`}
+              description={`${report.unavailable
+                .map((c) => (report.unavailableReasons?.[c] ? `${CHECK_LABEL[c]} (${report.unavailableReasons[c]})` : CHECK_LABEL[c]))
+                .join("; ")}. The rest of the report is complete. A check that could not run is not saying the books are clear${
+                report.unavailable.some((c) => !report.unavailableReasons?.[c]) ? " — run the report again." : "."
+              }`}
             />
           ) : null}
           {body(report)}
@@ -813,7 +1091,7 @@ export default function ExceptionsClient({
           {loading ? (
             <Space orientation="vertical" size={12}>
               <Spin size="large" />
-              <span className={styles.muted}>Running thirteen checks over the books…</span>
+              <span className={styles.muted}>Running seventeen checks over the books…</span>
             </Space>
           ) : (
             <span className={styles.muted}>The report has not been run.</span>
@@ -841,7 +1119,41 @@ export default function ExceptionsClient({
             setPreset("custom");
           },
         }}
-        onRun={() => void run(from, to)}
+        filters={
+          <>
+            <InputNumber<number>
+              aria-label="Round-figure journal entries from"
+              prefix={<span className={styles.muted}>Round entries from</span>}
+              min={0}
+              max={1_000_000_000}
+              step={1_000}
+              precision={0}
+              formatter={dollars}
+              parser={fromDollars}
+              value={thresholds.roundJournal}
+              onChange={(value) =>
+                setThresholds((t) => ({ ...t, roundJournal: value ?? DEFAULT_REVIEW_THRESHOLDS.roundJournal }))
+              }
+              className={thresholdStyles.threshold}
+            />
+            <InputNumber<number>
+              aria-label="Bills and expenses with no document from"
+              prefix={<span className={styles.muted}>No document from</span>}
+              min={0}
+              max={1_000_000_000}
+              step={500}
+              precision={0}
+              formatter={dollars}
+              parser={fromDollars}
+              value={thresholds.noAttachment}
+              onChange={(value) =>
+                setThresholds((t) => ({ ...t, noAttachment: value ?? DEFAULT_REVIEW_THRESHOLDS.noAttachment }))
+              }
+              className={thresholdStyles.threshold}
+            />
+          </>
+        }
+        onRun={() => void run(from, to, thresholds)}
         loading={loading}
         sheet={sheet}
       />

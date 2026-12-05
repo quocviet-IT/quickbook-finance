@@ -117,7 +117,9 @@ export async function getCloseReadiness(
       // The rest of the design's month-end list (2.42). The Exception Report's
       // own reading of the period, so the checklist and the report cannot
       // disagree about duplicates, holding accounts or a changed reconciliation.
-      getExceptionReport(sb, periodStart, periodEnd, context.asOf),
+      // The four checks added in 3.0.46 are not on the checklist, so their
+      // reads are left out rather than waited for.
+      getExceptionReport(sb, periodStart, periodEnd, context.asOf, { reviewChecks: false }),
       // What the register says was due by the period end, not by today.
       listFixedAssets(sb, periodEnd),
       sb.from("acc_recurring_template").select("id", { count: "exact", head: true }).eq("status", "active"),

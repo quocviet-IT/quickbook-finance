@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { getExceptionReport } from "@/lib/services/exceptions";
+import { getExceptionReport, NO_DOCUMENTS_PERMISSION } from "@/lib/services/exceptions";
 
 /**
  * The `unavailable` mechanism, which is where this branch's worst bugs lived.
@@ -42,6 +42,17 @@ interface ReaderConfig {
   statementOverrides: Source;
   actors: Source;
   companySettings: Source;
+  /* The 3.0.46 checks. */
+  currencies: Source;
+  bankLines: Source;
+  linePostings: Source;
+  customers: Source;
+  vendors: Source;
+  bills: Source;
+  expenses: Source;
+  attachments: Source;
+  /** What `acc_has_permission('documents.read')` answers. */
+  canReadDocuments: boolean | Error;
 }
 
 function defaultConfig(): ReaderConfig {
@@ -65,6 +76,15 @@ function defaultConfig(): ReaderConfig {
     statementOverrides: [],
     actors: [],
     companySettings: [],
+    currencies: [{ code: "USD", decimal_places: 2, is_base: true }],
+    bankLines: [],
+    linePostings: [],
+    customers: [],
+    vendors: [],
+    bills: [],
+    expenses: [],
+    attachments: [],
+    canReadDocuments: true,
   };
 }
 
@@ -90,6 +110,9 @@ interface Chain {
   not: (column: string, operator: string, value: unknown) => Chain;
   in: (column: string, values: readonly string[]) => Chain;
   lte: (column: string, value: unknown) => Chain;
+  gte: (column: string, value: unknown) => Chain;
+  is: (column: string, value: unknown) => Chain;
+  or: (filters: string) => Chain;
   order: (column: string, options?: unknown) => Chain;
   limit: (count: number) => Promise<{ data: Row[] | null; error: { message: string } | null }>;
   range: (from: number, to: number) => Promise<{ data: Row[] | null; error: { message: string } | null }>;
@@ -104,6 +127,9 @@ function chainFor(source: Source): Chain {
     not: () => builder,
     in: () => builder,
     lte: () => builder,
+    gte: () => builder,
+    is: () => builder,
+    or: () => builder,
     order: () => builder,
     limit: async () => resultOf(source),
     range: async (from: number, to: number) => pageOf(source, from, to),
@@ -126,12 +152,27 @@ function settingsChain(source: Source) {
   return builder as unknown as Chain;
 }
 
-function fakeClient(overrides: Partial<ReaderConfig> = {}): SupabaseClient {
+function fakeClient(overrides: Partial<ReaderConfig> = {}, calls: string[] = []): SupabaseClient {
   const c: ReaderConfig = { ...defaultConfig(), ...overrides };
 
   const sb = {
     from(table: string): Chain {
+      calls.push(table);
       switch (table) {
+        case "acc_currency":
+          return chainFor(c.currencies);
+        case "acc_bank_transaction":
+          return chainFor(c.bankLines);
+        case "acc_customer":
+          return chainFor(c.customers);
+        case "acc_vendor":
+          return chainFor(c.vendors);
+        case "acc_bill":
+          return chainFor(c.bills);
+        case "acc_expense":
+          return chainFor(c.expenses);
+        case "acc_document_attachment":
+          return chainFor(c.attachments);
         case "acc_account":
           return chainFor(c.accounts);
         case "acc_bank_account":
@@ -157,6 +198,16 @@ function fakeClient(overrides: Partial<ReaderConfig> = {}): SupabaseClient {
       }
     },
     rpc(name: string, args: Record<string, unknown>) {
+      calls.push(`rpc:${name}`);
+      if (name === "acc_has_permission") {
+        return c.canReadDocuments instanceof Error
+          ? { data: null, error: { message: c.canReadDocuments.message } }
+          : { data: c.canReadDocuments, error: null };
+      }
+      if (name === "acc_bank_transaction_postings") {
+        const ordered = { order: () => ordered, range: async (from: number, to: number) => pageOf(c.linePostings, from, to) };
+        return { in: () => ordered };
+      }
       // `reports.ts` pages every set-returning RPC with `.range()`, which
       // supabase-js's builder allows on an rpc call as on a select. This stub
       // models only `.range()`, not a bare `await`: every RPC read in this
@@ -296,14 +347,16 @@ describe("getExceptionReport: the unavailable mechanism", () => {
     const sb = fakeClient();
     const report = await getExceptionReport(sb, FROM, TO, TODAY);
     expect(report.unavailable).toEqual([]);
-    expect(report.checksRun).toBe(13);
+    expect(report.unavailableReasons).toEqual({});
+    expect(report.checksRun).toBe(17);
   });
 
   it("tags the checks that read journal lines, and only them, when the lines cannot be read", async () => {
     // The statement checks share one read of every bank account's lines, so
     // neither can claim "nothing found" when it fails. Since 2.98 the check
     // numbers read manual journal lines too, and the duplicates check keys on
-    // those references, so both are tagged with them. No other check is
+    // those references, so both are tagged with them; since 3.0.46 the
+    // round-figure check reads manual journal lines as well. No other check is
     // taken down with it.
     const sb = fakeClient({
       bankAccounts: [BANK],
@@ -320,7 +373,7 @@ describe("getExceptionReport: the unavailable mechanism", () => {
       ],
     });
     const report = await getExceptionReport(sb, FROM, TO, TODAY);
-    expect([...report.unavailable].sort()).toEqual(["belowZero", "checkNumber", "duplicates", "statementBalance"]);
+    expect([...report.unavailable].sort()).toEqual(["belowZero", "checkNumber", "duplicates", "roundJournal", "statementBalance"]);
     expect(report.holding).toHaveLength(1);
     expect(report.statementBalance).toEqual([]);
     expect(report.belowZero).toEqual([]);
@@ -542,5 +595,159 @@ describe("getExceptionReport: the statements imported out of balance read", () =
     const sb = fakeClient({ bankAccounts: [BANK], statementOverrides: [OVERRIDE()], actors: new Error("down"), companySettings: SETTINGS });
     const report = await getExceptionReport(sb, FROM, TO, TODAY);
     expect(report.statementOverride[0].byName).toBe("an unknown user");
+  });
+});
+
+describe("getExceptionReport: the four 3.0.46 checks' reads", () => {
+  const SAVINGS = { ...BANK, id: "bank-2", account_id: "gl-2", acc_account: { name: "Example Savings" } };
+  const CHART = [
+    { id: "gl-1", account_type: "bank", is_clearing: false, is_contra: false },
+    { id: "gl-2", account_type: "bank", is_clearing: false, is_contra: false },
+    { id: "gl-loan", account_type: "long_term_liability", is_clearing: false, is_contra: false },
+  ];
+  const LINES = [
+    { id: "t-out", bank_account_id: "bank-1", txn_date: "2026-05-04", description: "ACH transfer Confirmation# q7m2k9z4w", amount_minor: "-325000", status: "matched" },
+    { id: "t-in", bank_account_id: "bank-2", txn_date: "2026-05-05", description: "P2P q7m2k9z4w", amount_minor: "325000", status: "matched" },
+  ];
+  const POSTED = (line: string, entry: string) => ({
+    bank_transaction_id: line,
+    journal_entry_id: entry,
+    entry_number: `JE-${entry}`,
+    account_id: "gl-loan",
+    account_code: "2600",
+    account_name: "Example Shareholder Loan",
+    source_type: "bank",
+    own_entry: true,
+  });
+
+  it("finds a transfer booked through a loan on both sides, from the lines and where they were booked", async () => {
+    const sb = fakeClient({
+      accounts: CHART,
+      bankAccounts: [BANK, SAVINGS],
+      bankLines: LINES,
+      linePostings: [POSTED("t-out", "e-1"), POSTED("t-in", "e-2")],
+    });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual([]);
+    expect(report.transferThrough).toHaveLength(1);
+    expect(report.transferThrough[0]).toMatchObject({
+      outLabel: "2600 Example Shareholder Loan",
+      inLabel: "2600 Example Shareholder Loan",
+      totalMinor: 325_000,
+    });
+    expect(report.transferThrough[0].rows[0]).toMatchObject({
+      sharedReference: "Q7M2K9Z4W",
+      out: { accountName: "Operating Checking", booking: { kind: "through", entryNumber: "JE-e-1" } },
+      in: { accountName: "Example Savings", booking: { kind: "through", entryNumber: "JE-e-2" } },
+    });
+    expect(report.questionsRaised).toBe(1);
+  });
+
+  it("does not ask where lines were booked when no two lines pair", async () => {
+    const calls: string[] = [];
+    const sb = fakeClient({ accounts: CHART, bankAccounts: [BANK, SAVINGS], bankLines: [LINES[0]] }, calls);
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.transferThrough).toEqual([]);
+    expect(calls).not.toContain("rpc:acc_bank_transaction_postings");
+  });
+
+  it("tags only the transfer check when where the lines were booked cannot be read", async () => {
+    const sb = fakeClient({ accounts: CHART, bankAccounts: [BANK, SAVINGS], bankLines: LINES, linePostings: new Error("postings unreachable") });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual(["transferThrough"]);
+    expect(report.transferThrough).toEqual([]);
+  });
+
+  it("tags only the duplicate-names check when the vendors cannot be read", async () => {
+    const sb = fakeClient({
+      customers: [
+        { id: "c1", name: "Example Supply, Inc.", is_active: true },
+        { id: "c2", name: "EXAMPLE SUPPLY", is_active: false },
+      ],
+      vendors: new Error("acc_vendor unreachable"),
+    });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual(["duplicateNames"]);
+    expect(report.duplicateNames).toEqual([]);
+  });
+
+  it("finds customers entered twice", async () => {
+    const sb = fakeClient({
+      customers: [
+        { id: "c1", name: "Example Supply, Inc.", is_active: true },
+        { id: "c2", name: "EXAMPLE SUPPLY", is_active: false },
+      ],
+    });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.duplicateNames).toEqual([
+      {
+        kind: "customer",
+        key: "example supply",
+        parties: [
+          { id: "c1", name: "Example Supply, Inc.", isActive: true },
+          { id: "c2", name: "EXAMPLE SUPPLY", isActive: false },
+        ],
+      },
+    ]);
+  });
+
+  const BILL = (id: string, total: number) => ({
+    id,
+    bill_number: `BILL-${id}`,
+    bill_date: "2026-04-10",
+    total_minor: total,
+    status: "open",
+    journal_entry_id: `je-${id}`,
+    acc_vendor: { name: "Example Supply" },
+  });
+
+  it("lists a bill from the threshold with nothing attached, and not one with a document", async () => {
+    const sb = fakeClient({
+      bills: [BILL("b1", 400_000), BILL("b2", 900_000)],
+      expenses: [],
+      attachments: [{ entity_type: "bill", entity_id: "b2" }],
+    });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual([]);
+    expect(report.noAttachment.map((r) => [r.kind, r.id, r.number, r.partyName, r.journalEntryId])).toEqual([
+      ["bill", "b1", "BILL-b1", "Example Supply", "je-b1"],
+    ]);
+  });
+
+  it("starts the attachment check from the threshold the reader chose", async () => {
+    const sb = fakeClient({ bills: [BILL("b1", 400_000)] });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY, { thresholds: { noAttachment: 10_000 } });
+    expect(report.noAttachment).toEqual([]);
+    expect(report.thresholds.noAttachmentMinor).toBe(1_000_000);
+    expect(report.thresholds.roundJournalMinor).toBe(500_000);
+  });
+
+  it("says why the attachment check cannot run for a role that cannot see documents, and reads none", async () => {
+    const calls: string[] = [];
+    const sb = fakeClient({ bills: [BILL("b1", 400_000)], canReadDocuments: false }, calls);
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual(["noAttachment"]);
+    expect(report.unavailableReasons).toEqual({ noAttachment: NO_DOCUMENTS_PERMISSION });
+    expect(report.noAttachment).toEqual([]);
+    expect(calls).not.toContain("acc_bill");
+    expect(calls).not.toContain("acc_document_attachment");
+  });
+
+  it("tags only the attachment check when the attachments cannot be read", async () => {
+    const sb = fakeClient({ bills: [BILL("b1", 400_000)], attachments: new Error("attachments unreachable") });
+    const report = await getExceptionReport(sb, FROM, TO, TODAY);
+    expect(report.unavailable).toEqual(["noAttachment"]);
+    expect(report.unavailableReasons).toEqual({});
+    expect(report.noAttachment).toEqual([]);
+  });
+
+  it("leaves the four out when asked, reading none of their data", async () => {
+    const calls: string[] = [];
+    const sb = fakeClient({}, calls);
+    const report = await getExceptionReport(sb, FROM, TO, TODAY, { reviewChecks: false });
+    expect([...report.unavailable].sort()).toEqual(["duplicateNames", "noAttachment", "roundJournal", "transferThrough"]);
+    for (const table of ["acc_bank_transaction", "acc_customer", "acc_vendor", "acc_bill", "acc_expense", "acc_currency"]) {
+      expect(calls).not.toContain(table);
+    }
   });
 });

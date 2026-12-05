@@ -1,0 +1,16 @@
+/*
+ * The two threshold fields in the report bar (3.0.46). Wide enough on a
+ * computer for the label and "$1,000,000"; on a phone the bar stacks and
+ * every field in it runs the full width (globals.css, max-width: 575px),
+ * which antd's InputNumber is not among, so it is said here.
+ */
+/* Doubled so it outranks antd's own `.ant-input-number` width whichever loads last. */
+.threshold.threshold {
+  width: 228px;
+}
+
+@media (max-width: 575px) {
+  .threshold.threshold {
+    width: 100%;
+  }
+}

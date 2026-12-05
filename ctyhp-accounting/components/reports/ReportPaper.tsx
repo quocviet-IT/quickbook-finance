@@ -67,7 +67,11 @@ export function StatRow({ items }: { items: StatItem[] }) {
   );
 }
 
-export type SectionState = { kind: "found"; count: number } | { kind: "clear" } | { kind: "unavailable" };
+/**
+ * `reason`, on an unavailable check, says why when running it again would not
+ * help — the reader's role cannot see what it reads (3.0.46).
+ */
+export type SectionState = { kind: "found"; count: number } | { kind: "clear" } | { kind: "unavailable"; reason?: string };
 
 /**
  * One check of a review report: its question, how many it found, why it
@@ -104,6 +108,10 @@ export function ReportSection({
         <div className={styles.det}>{children}</div>
       ) : state.kind === "clear" ? (
         <div className={styles.clear}>No exceptions.</div>
+      ) : state.reason ? (
+        <div className={styles.muted}>
+          This check could not be run: {state.reason}. It is not saying the books are clear.
+        </div>
       ) : (
         <div className={styles.muted}>This check could not be run, so it is not saying the books are clear.</div>
       )}
