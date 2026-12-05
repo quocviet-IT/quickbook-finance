@@ -3,6 +3,7 @@ import { Skeleton } from "antd";
 import StatusTag from "@/components/ui/StatusTag";
 import type { HomeCloseReport, HomeCloseStep } from "@/lib/domain/dashboard-home/types";
 import type { StatusLook } from "@/lib/domain/status-label";
+import { plural } from "@/lib/format";
 import styles from "./dashboard-home.module.css";
 import { usePrivacy } from "./privacy";
 import { earlierOpenSentence, stepsDone } from "./view";
@@ -87,7 +88,9 @@ export default function MonthEndClose({
       <div className={styles.hero}>
         <span className={`${styles.heroValue} ${styles.heroValueSmall}`}>{close.periodLabel}</span>
         <span className={styles.heroSub}>
-          {done} · {close.lastClosedLabel ? `last closed ${close.lastClosedLabel}` : "no month closed yet"}
+          {done}
+          {close.daysPastEnd ? ` · ended ${plural(close.daysPastEnd, "day")} ago` : ""} ·{" "}
+          {close.lastClosedLabel ? `last closed ${close.lastClosedLabel}` : "no month closed yet"}
         </span>
       </div>
       <div className={styles.progress} role="img" aria-label={done}>

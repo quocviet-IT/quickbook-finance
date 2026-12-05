@@ -20,13 +20,14 @@ afterEach(() => {
 });
 
 describe("the outline's cards", () => {
-  it("draws the Standard Overview as before: cash flow wide, then four narrow cards", () => {
+  it("draws the Standard Overview: cash flow, Month-end close and profit and loss wide, each beside a narrow card (3.0.47)", () => {
     expect(skeletonCells(standardLayout())).toEqual([
       { key: "cash", span: 8, mid: 12, chart: 276 },
       { key: "needs", span: 4, mid: 6, chart: 200 },
-      { key: "pnl", span: 4, mid: 6, chart: 190 },
-      { key: "expenses", span: 4, mid: 6, chart: 190 },
       { key: "insights", span: 4, mid: 6, chart: 190 },
+      { key: "close", span: 8, mid: 12, chart: 190 },
+      { key: "pnl", span: 8, mid: 12, chart: 190 },
+      { key: "expenses", span: 4, mid: 6, chart: 190 },
     ]);
   });
 
@@ -57,10 +58,10 @@ describe("the outline's cards", () => {
     const html = renderToString(createElement(ActiveCompanyProvider, { slug: "demo_co" }, createElement(OverviewSkeleton)));
     const plain = renderToString(createElement(OverviewSkeleton));
     expect(html).toBe(plain);
-    // Five cards, the first one wide, the cash flow chart's 276 in it.
+    // Six cards, the first one wide, the cash flow chart's 276 in it.
     expect(html.match(/height:276px/g)).toHaveLength(1);
     expect(html.match(/height:200px/g)).toHaveLength(1);
-    expect(html.match(/height:190px/g)).toHaveLength(3);
+    expect(html.match(/height:190px/g)).toHaveLength(4);
   });
 });
 

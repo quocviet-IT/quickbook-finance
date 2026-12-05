@@ -301,6 +301,8 @@ export interface HomeClose {
   /** complete + outstanding: the steps this company has to do. */
   applicable: number;
   lastClosedLabel: string | null;
+  /** Whole days since the month's last day; null before it has ended (3.0.47). Optional for older callers. */
+  daysPastEnd?: number | null;
 }
 
 /** Months of earlier fiscal years that have ended and are still open. */

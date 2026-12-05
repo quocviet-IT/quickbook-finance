@@ -114,13 +114,41 @@ describe("homeNeeds", () => {
     expect(byKey.cardActivity).toMatchObject({ tab: "banking", count: 14, title: "Card activity not reconciled", href: "/banking/reconcile", action: "Reconcile" });
     expect(byKey.cardActivity.detail).toContain("$1,234.56");
     expect(byKey.approvals).toMatchObject({ tab: "overview", tone: "info", count: 3, title: "Approvals waiting", href: "/approvals", action: "Approve" });
-    expect(byKey.monthsOpen).toMatchObject({ tab: "banking", tone: "info", title: "Month not closed", detail: "October 2026 has ended and is still open", href: "/accounting?mode=close", action: "Continue" });
+    expect(byKey.monthsOpen).toMatchObject({ tab: "banking", tone: "info", title: "Month not closed", detail: "October 2026 ended 13 days ago and is still open", href: "/accounting?mode=close", action: "Continue" });
   });
 
   it("sends months left open in an earlier fiscal year to Accounting periods, which the close screen does not cover", () => {
     const earlier: HomeNeedFacts = { ...facts, monthsOpen: { count: 11, oldestPeriodEnd: "2025-01-31", earlierYear: true } };
     const row = homeNeeds([], earlier, formatBaseMoney).find((need) => need.key === "monthsOpen");
-    expect(row).toMatchObject({ count: 11, title: "Months not closed", detail: "The oldest is January 2025", href: "/settings/periods", action: "Review" });
+    expect(row).toMatchObject({ count: 11, tone: "warning", title: "Months not closed", detail: "The oldest, January 2025, ended 651 days ago", href: "/settings/periods", action: "Review" });
+  });
+
+  it("warns once a whole month has gone by after the oldest open month, and says how long (3.0.47)", () => {
+    const row = (oldestPeriodEnd: string, asOf: string, count = 1) =>
+      homeNeeds([], { ...noFacts, asOf, monthsOpen: { count, oldestPeriodEnd, earlierYear: false } }, formatBaseMoney).find(
+        (need) => need.key === "monthsOpen",
+      );
+    // September ended; October has not ended yet: still the usual month-end, so info.
+    expect(row("2026-09-30", "2026-10-31")).toMatchObject({ tone: "info", detail: "September 2026 ended 31 days ago and is still open" });
+    // October has ended too: a whole month behind.
+    expect(row("2026-09-30", "2026-11-01")).toMatchObject({ tone: "warning", detail: "September 2026 ended 32 days ago and is still open" });
+    expect(row("2026-01-31", "2026-11-13", 9)).toMatchObject({ tone: "warning", title: "Months not closed", detail: "The oldest, January 2026, ended 286 days ago" });
+    expect(row("2026-10-31", "2026-11-01")).toMatchObject({ detail: "October 2026 ended 1 day ago and is still open" });
+  });
+
+  it("says when the year has no accounting periods at all, and sends an administrator to set them up (3.0.47)", () => {
+    const needs = homeNeeds([], { ...noFacts, noPeriods: { fiscalYear: 2026 } }, formatBaseMoney);
+    expect(needs.find((need) => need.key === "noPeriods")).toEqual({
+      key: "noPeriods",
+      tab: "overview",
+      count: 12,
+      tone: "warning",
+      title: "No accounting periods for 2026",
+      detail: "No month can be checked or closed until the year's periods are set up",
+      href: "/settings/periods",
+      action: "Set up",
+    });
+    expect(homeNeeds([], noFacts, formatBaseMoney).find((need) => need.key === "noPeriods")).toBeUndefined();
   });
 
   it("leaves out a row with nothing to count", () => {

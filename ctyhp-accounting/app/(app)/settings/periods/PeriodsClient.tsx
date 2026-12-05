@@ -10,8 +10,10 @@ import {
   closePeriodAction,
   reopenPeriodAction,
   periodCloseBlockersAction,
+  periodCloseHeldAction,
 } from "./actions";
 import StatusTag from "@/components/ui/StatusTag";
+import { CLOSE_OVERRIDE_MIN } from "@/lib/domain/close-record";
 import TableEmpty from "@/components/ui/TableEmpty";
 import DataTable from "@/components/ui/DataTable";
 import { flexColumn } from "@/components/ui/columns";
@@ -87,21 +89,28 @@ export default function PeriodsClient({
    * written down, which is then kept with the period.
    */
   const close = async (row: AccountingPeriodRow) => {
-    const blockers = await periodCloseBlockersAction(row.id);
+    const [blockers, holding] = await Promise.all([periodCloseBlockersAction(row.id), periodCloseHeldAction(row.id)]);
     if (!blockers.ok) {
       message.error(blockers.error ?? "Could not check the control accounts");
       return;
     }
+    if (!holding.ok) {
+      message.error(holding.error ?? "Could not read the close checklist");
+      return;
+    }
     const problem = blockers.data ?? null;
+    // The checklist steps that hold the close until somebody says why (3.0.47).
+    const held = holding.data ?? [];
     let reason = "";
     let varianceNote = "";
+    let overrideNote = "";
 
     modal.confirm({
       autoFocusButton: "cancel",
       title: `Close ${row.label}?`,
-      width: problem ? 560 : undefined,
-      okText: problem ? "Close over the variance" : "Close",
-      okButtonProps: problem ? { danger: true } : undefined,
+      width: problem || held.length > 0 ? 560 : undefined,
+      okText: problem ? "Close over the variance" : held.length > 0 ? "Close anyway" : "Close",
+      okButtonProps: problem || held.length > 0 ? { danger: true } : undefined,
       content: (
         <Space direction="vertical" style={{ width: "100%" }} size="small">
           {problem ? (
@@ -127,6 +136,20 @@ export default function PeriodsClient({
               message="Every control account ties to its subledger at this period end."
             />
           )}
+          {held.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={`${held.length === 1 ? "1 step of the close checklist is" : `${held.length} steps of the close checklist are`} not done`}
+              description={
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {held.map((title) => (
+                    <li key={title}>{title}</li>
+                  ))}
+                </ul>
+              }
+            />
+          ) : null}
           <Input
             placeholder="Reason for closing"
             onChange={(e) => {
@@ -142,12 +165,27 @@ export default function PeriodsClient({
               }}
             />
           ) : null}
+          {held.length > 0 ? (
+            <Input.TextArea
+              rows={2}
+              aria-label="Why close with these steps outstanding"
+              placeholder="Why close with these steps outstanding — kept with the close"
+              onChange={(e) => {
+                overrideNote = e.target.value;
+              }}
+            />
+          ) : null}
         </Space>
       ),
       onOk: async () => {
+        if (held.length > 0 && overrideNote.trim().length < CLOSE_OVERRIDE_MIN) {
+          message.error("Say why the month may close with steps outstanding, in at least ten characters");
+          throw new Error("override needed");
+        }
         const r = await closePeriodAction(row.id, {
           reason,
           ...(problem ? { variance_note: varianceNote } : {}),
+          ...(held.length > 0 ? { override_note: overrideNote } : {}),
         });
         if (r.ok) {
           message.success(problem ? "Period closed over a recorded variance" : "Period closed");

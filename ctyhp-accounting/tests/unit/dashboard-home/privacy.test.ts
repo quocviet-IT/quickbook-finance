@@ -69,7 +69,7 @@ describe("maskAmounts", () => {
       `${PRIVATE_AMOUNT} · first on 11/16/2026`,
       `${PRIVATE_AMOUNT} on 1 card, not yet on a completed reconciliation`,
       "3 requests wait for a decision",
-      "October 2026 has ended and is still open",
+      "October 2026 ended 13 days ago and is still open",
     ]);
   });
 

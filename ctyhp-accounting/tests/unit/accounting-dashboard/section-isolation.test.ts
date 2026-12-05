@@ -246,6 +246,7 @@ describe("close mode", () => {
     gateBlockers: null,
     history: [],
     medianDaysToClose: null,
+    daysPastEnd: null,
   };
 
   it("daily mode never asks for the close checklist", async () => {

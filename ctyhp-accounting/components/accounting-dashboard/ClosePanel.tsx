@@ -8,6 +8,8 @@ import type { CloseReadiness } from "@/lib/services/accounting-dashboard";
 import type { SectionEnvelope } from "@/lib/domain/accounting-dashboard/types";
 import { closePeriodAction, reopenPeriodAction } from "@/app/(app)/accounting/actions";
 import StatusTag from "@/components/ui/StatusTag";
+import { plural } from "@/lib/format";
+import { CLOSE_OVERRIDE_MIN } from "@/lib/domain/close-record";
 import styles from "./accounting-dashboard.module.css";
 import { FreshnessNote, UnavailableNote } from "./DataStateNote";
 
@@ -47,6 +49,8 @@ export default function ClosePanel({
   const [action, setAction] = useState<"close" | "reopen" | null>(null);
   const [reason, setReason] = useState("");
   const [varianceNote, setVarianceNote] = useState("");
+  /** Why the month may close with steps outstanding (3.0.47); the server refuses without it. */
+  const [overrideNote, setOverrideNote] = useState("");
   const [busy, setBusy] = useState(false);
 
   if (close.dataState === "unavailable" || close.data === null) {
@@ -73,6 +77,9 @@ export default function ClosePanel({
 
   const { period, steps, progress, gateBlockers, history, medianDaysToClose } = close.data;
   const blockers = steps.filter((s) => s.status === "outstanding" && s.blocksClose);
+  // The steps that hold the close until somebody says why (3.0.47): the same rule the server applies.
+  const held = steps.filter((s) => s.status === "outstanding" && !s.blocksClose);
+  const overrideShort = held.length > 0 && overrideNote.trim().length < CLOSE_OVERRIDE_MIN;
   const isClosed = period.status === "closed";
 
   async function submit() {
@@ -84,6 +91,7 @@ export default function ClosePanel({
             periodId: period.id,
             reason,
             varianceNote: varianceNote.trim() || null,
+            overrideNote: held.length > 0 ? overrideNote.trim() : null,
           })
         : await reopenPeriodAction({ periodId: period.id, reason });
     setBusy(false);
@@ -92,6 +100,7 @@ export default function ClosePanel({
       setAction(null);
       setReason("");
       setVarianceNote("");
+      setOverrideNote("");
       router.refresh();
     } else {
       message.error(result.error ?? "The period could not be changed");
@@ -104,7 +113,10 @@ export default function ClosePanel({
       title={`Closing ${period.label}`}
       extra={
         <span className={styles.closeExtra}>
-          <Typography.Text type="secondary">covers through {period.periodEnd}</Typography.Text>
+          <Typography.Text type="secondary">
+            covers through {period.periodEnd}
+            {close.data.daysPastEnd ? ` · ended ${plural(close.data.daysPastEnd, "day")} ago` : ""}
+          </Typography.Text>
           <StatusTag status={period.status} />
         </span>
       }
@@ -211,10 +223,10 @@ export default function ClosePanel({
         ) : canClose ? (
           <Button
             type="primary"
-            danger={blockers.length > 0}
+            danger={blockers.length > 0 || held.length > 0}
             onClick={() => setAction("close")}
           >
-            {blockers.length > 0 ? "Close anyway…" : "Close this period"}
+            {blockers.length > 0 || held.length > 0 ? "Close anyway…" : "Close this period"}
           </Button>
         ) : (
           <Typography.Text type="secondary">
@@ -230,7 +242,7 @@ export default function ClosePanel({
         open={action !== null}
         title={action === "reopen" ? `Reopen ${period.label}` : `Close ${period.label}`}
         okText={action === "reopen" ? "Reopen" : "Close the period"}
-        okButtonProps={{ disabled: reason.trim().length === 0, loading: busy }}
+        okButtonProps={{ disabled: reason.trim().length === 0 || (action === "close" && overrideShort), loading: busy }}
         onOk={() => void submit()}
         onCancel={() => setAction(null)}
         destroyOnHidden
@@ -246,6 +258,31 @@ export default function ClosePanel({
           onChange={(e) => setReason(e.target.value)}
           placeholder="Why — recorded on the period and in the audit log"
         />
+        {action === "close" && held.length > 0 ? (
+          <>
+            <Alert
+              style={{ marginTop: 12 }}
+              type="warning"
+              showIcon
+              message={`${held.length === 1 ? "1 step is" : `${held.length} steps are`} not done`}
+              description={
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {held.map((step) => (
+                    <li key={step.key}>{step.title}</li>
+                  ))}
+                </ul>
+              }
+            />
+            <Input.TextArea
+              style={{ marginTop: 8 }}
+              rows={2}
+              value={overrideNote}
+              onChange={(e) => setOverrideNote(e.target.value)}
+              aria-label="Why close with these steps outstanding"
+              placeholder="Why close with these steps outstanding — kept with the close"
+            />
+          </>
+        ) : null}
         {action === "close" && gateBlockers ? (
           <>
             <Typography.Paragraph type="danger" style={{ marginTop: 12, marginBottom: 4 }}>

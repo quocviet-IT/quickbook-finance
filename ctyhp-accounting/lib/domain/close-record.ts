@@ -68,3 +68,38 @@ export function checklistSummary(steps: readonly RecordedCloseStep[]): string {
 
 /** Said on a close that kept no checklist: one from before 2.84, or made without the closing screen. */
 export const NO_CHECKLIST_KEPT = "No checklist kept";
+
+/* ------------------------------------------------- holding a close (3.0.47) */
+
+/** How long the reason for closing over outstanding steps must be, so it says something. */
+export const CLOSE_OVERRIDE_MIN = 10;
+
+/**
+ * The steps that hold a close until somebody says why it may go ahead anyway:
+ * every outstanding step the database's variance gate does not already govern.
+ * The trial balance and the control accounts (`blocksClose`) keep that gate
+ * and its written explanation of the difference. A step that could not be
+ * checked does not hold a close: nobody can say it is outstanding.
+ */
+export function stepsHoldingTheClose(steps: readonly RecordedCloseStep[]): RecordedCloseStep[] {
+  return steps.filter((step) => step.status === "outstanding" && !step.blocksClose);
+}
+
+function titles(held: readonly RecordedCloseStep[]): string {
+  return held.map((step) => step.title).join("; ");
+}
+
+/**
+ * The close's reason as recorded when it goes ahead over outstanding steps:
+ * the reason given, the steps, and why it went ahead. It is what the period,
+ * its event and the Month-End Close Log keep.
+ */
+export function reasonWithOverride(reason: string, held: readonly RecordedCloseStep[], override: string): string {
+  return `${reason.trim()} — closed with ${plural(held.length, "step")} outstanding (${titles(held)}): ${override.trim()}`;
+}
+
+/** Said when a close is held: which steps, and what lets it through. */
+export function closeHoldMessage(held: readonly RecordedCloseStep[]): string {
+  const verb = held.length === 1 ? "is" : "are";
+  return `${plural(held.length, "step")} ${verb} not done: ${titles(held)}. Close anyway only with a reason, which is kept with the close.`;
+}

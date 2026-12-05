@@ -68,30 +68,36 @@ export interface HomePreset {
 }
 
 /**
- * The three layouts to start from. Standard is the Overview as it was before
+ * The three layouts to start from. Standard was the Overview as it was before
  * it could be changed (3.0.38): cash flow wide, then Needs attention, profit
- * and loss, expenses and insights. Recent accounting activity is last in every
+ * and loss, expenses and insights; 3.0.47 added Month-end close to it and to
+ * Owner, which put profit and loss wide. A saved layout equal to the old
+ * Standard was stored as nothing, so it follows. Recent accounting activity is last in every
  * order and shown in none. Each preset fills its rows: a wide card beside a
  * narrow one, three narrow ones, so no row ends in a gap (the mockup's
  * Accountant put Bank accounts after two narrow cards, which left one).
  */
 export const HOME_PRESETS: readonly HomePreset[] = [
   {
+    // Month-end close is shown here since 3.0.47: in Accountant alone, nobody
+    // opening the default Overview saw that months were left open. Three wide
+    // cards beside three narrow ones keep every row full; at tablet widths only
+    // the last row is half full.
     key: "standard",
     label: "Standard",
     layout: {
-      order: ["cash", "needs", "pnl", "expenses", "insights", "bank", "invoices", "bills", "close", "watchlist", "sales", "payments", "aging", "activity"],
-      shown: ["cash", "needs", "pnl", "expenses", "insights"],
-      wide: ["cash"],
+      order: ["cash", "needs", "insights", "close", "pnl", "expenses", "bank", "invoices", "bills", "watchlist", "sales", "payments", "aging", "activity"],
+      shown: ["cash", "needs", "insights", "close", "pnl", "expenses"],
+      wide: ["cash", "close", "pnl"],
     },
   },
   {
     key: "owner",
     label: "Owner",
     layout: {
-      order: ["cash", "insights", "pnl", "expenses", "invoices", "bills", "sales", "needs", "bank", "close", "watchlist", "payments", "aging", "activity"],
-      shown: ["cash", "insights", "pnl", "expenses", "sales"],
-      wide: ["cash"],
+      order: ["cash", "insights", "sales", "close", "pnl", "expenses", "invoices", "bills", "needs", "bank", "watchlist", "payments", "aging", "activity"],
+      shown: ["cash", "insights", "sales", "close", "pnl", "expenses"],
+      wide: ["cash", "close", "pnl"],
     },
   },
   {

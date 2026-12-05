@@ -48,6 +48,48 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "3.0.47",
+    date: "2026-12-05",
+    headline: "Month-end close is on the Dashboard by default, says how long a month has been left open, and asks why before a month closes with steps undone.",
+    changes: [
+      {
+        kind: "changed",
+        title: "Month-end close is on the Standard and Owner Dashboards",
+        detail:
+          "The Month-end close card was only in the Accountant layout, so most people never saw that months were left open. It is now in the Standard and Owner layouts too, wide, beside Insights or Sales; profit and loss is wide below it. A layout you arranged yourself is unchanged; choose Standard in Customize to get the new one.",
+        route: "/dashboard",
+      },
+      {
+        kind: "changed",
+        title: "Months not closed says how long, and warns once a month behind",
+        detail:
+          "Needs attention says how many days ago the oldest open month ended, for example “The oldest, January 2026, ended 308 days ago”. Once the month after it has ended too, the row is a warning instead of information. The Month-end close card and the close screen on Accounting say the same: “ended 308 days ago”.",
+        route: "/dashboard",
+      },
+      {
+        kind: "added",
+        title: "A year with no accounting periods is named",
+        detail:
+          "When the current fiscal year has no accounting periods, Needs attention says so — “No accounting periods for 2026” — and Set up opens Accounting periods. Without periods no month can be checked or closed.",
+        route: "/settings/periods",
+      },
+      {
+        kind: "added",
+        title: "The close checklist asks whether transfers are booked as transfers",
+        detail:
+          "A new step looks for money moved between your own bank accounts in the month being closed and booked to income, an expense, a loan or equity, the same check the Exception Report makes. It is outstanding when it finds any, with how many and how much.",
+        route: "/accounting?mode=close",
+      },
+      {
+        kind: "changed",
+        title: "A month with checklist steps not done closes only with a reason",
+        detail:
+          "Closing a month whose checklist still has steps outstanding now asks why it may close anyway, on Accounting and in Accounting periods alike, and lists the steps. Without that reason the close is refused. The reason is kept with the close, after the close's own reason, and shows in the Month-End Close Log. The trial balance and control accounts keep their own rule: a written explanation of any difference.",
+        route: "/settings/periods",
+      },
+    ],
+  },
+  {
     version: "3.0.46",
     date: "2026-12-05",
     headline: "The Exception Report asks four more questions: transfers booked as income, expenses or a loan, round-figure journal entries, bills with no document, and names entered twice.",

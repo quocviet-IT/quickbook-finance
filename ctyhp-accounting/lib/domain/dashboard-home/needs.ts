@@ -24,7 +24,8 @@ export type HomeNeedKey =
   | "billsDueSoon"
   | "cardActivity"
   | "approvals"
-  | "monthsOpen";
+  | "monthsOpen"
+  | "noPeriods";
 
 /** The facts behind the six new rows. A null fact shows nothing; a check whose read failed is listed in `unavailable`. */
 export interface HomeNeedFacts {
@@ -42,7 +43,37 @@ export interface HomeNeedFacts {
    * cannot show it, Accounting periods can).
    */
   monthsOpen: { count: number; oldestPeriodEnd: string; earlierYear: boolean } | null;
+  /**
+   * The current fiscal year has no accounting periods at all (3.0.47): no month
+   * can be checked or closed, so months-not-closed can never say anything.
+   * Optional so callers built before it read as "periods exist".
+   */
+  noPeriods?: { fiscalYear: number } | null;
   unavailable: HomeNeedKey[];
+}
+
+const DAY_MS = 86_400_000;
+
+/** Whole days from one ISO date to a later one. */
+function daysFrom(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+/**
+ * Whether a whole month has gone by since `periodEnd`: the month after it has
+ * ended too. Until then an open month is the usual month-end, and the row is
+ * information; after it the books are a month behind, and it is a warning.
+ * Counted by the calendar, not a number of days anyone chose.
+ */
+export function monthBehind(periodEnd: string, asOf: string): boolean {
+  const end = new Date(`${periodEnd}T00:00:00Z`);
+  const followingEnd = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 2, 0));
+  return asOf > followingEnd.toISOString().slice(0, 10);
+}
+
+/** "1 day ago", "308 days ago". */
+function daysAgo(periodEnd: string, asOf: string): string {
+  return `${plural(daysFrom(periodEnd, asOf), "day")} ago`;
 }
 
 const EXISTING: Record<AttentionKey, { tab: HomeTab; action: string }> = {
@@ -61,7 +92,7 @@ const TONE_ORDER: Record<HomeNeed["tone"], number> = { danger: 0, warning: 1, in
 function newRows(facts: HomeNeedFacts, money: (minor: number) => string): HomeNeed[] {
   const rows: HomeNeed[] = [];
   const dueThrough = addIsoDays(facts.asOf, DUE_SOON_DAYS);
-  const { overdueInvoices, billsOverdue, billsDueSoon, cardActivity, approvals, monthsOpen } = facts;
+  const { overdueInvoices, billsOverdue, billsDueSoon, cardActivity, approvals, monthsOpen, noPeriods } = facts;
   if (overdueInvoices && overdueInvoices.count > 0) {
     rows.push({
       key: "overdueInvoices",
@@ -127,14 +158,27 @@ function newRows(facts: HomeNeedFacts, money: (minor: number) => string): HomeNe
       key: "monthsOpen",
       tab: "banking",
       count: monthsOpen.count,
-      tone: "info",
+      // 3.0.47: a month behind is a warning, and the row says how long.
+      tone: monthBehind(monthsOpen.oldestPeriodEnd, facts.asOf) ? "warning" : "info",
       title: monthsOpen.count === 1 ? "Month not closed" : "Months not closed",
       detail:
         monthsOpen.count === 1
-          ? `${monthYearLabel(monthsOpen.oldestPeriodEnd)} has ended and is still open`
-          : `The oldest is ${monthYearLabel(monthsOpen.oldestPeriodEnd)}`,
+          ? `${monthYearLabel(monthsOpen.oldestPeriodEnd)} ended ${daysAgo(monthsOpen.oldestPeriodEnd, facts.asOf)} and is still open`
+          : `The oldest, ${monthYearLabel(monthsOpen.oldestPeriodEnd)}, ended ${daysAgo(monthsOpen.oldestPeriodEnd, facts.asOf)}`,
       href: monthsOpen.earlierYear ? "/settings/periods" : "/accounting?mode=close",
       action: monthsOpen.earlierYear ? "Review" : "Continue",
+    });
+  }
+  if (noPeriods) {
+    rows.push({
+      key: "noPeriods",
+      tab: "overview",
+      count: 12,
+      tone: "warning",
+      title: `No accounting periods for ${noPeriods.fiscalYear}`,
+      detail: "No month can be checked or closed until the year's periods are set up",
+      href: "/settings/periods",
+      action: "Set up",
     });
   }
   return rows;
@@ -174,6 +218,7 @@ const UNAVAILABLE_WORDS: Record<HomeNeedKey, string> = {
   cardActivity: "card activity not reconciled",
   approvals: "approvals waiting",
   monthsOpen: "months not closed",
+  noPeriods: "accounting periods",
 };
 
 /** Said under the list when checks could not run: they are neither clear nor counted. */
