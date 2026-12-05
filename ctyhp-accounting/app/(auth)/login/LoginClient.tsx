@@ -94,7 +94,9 @@ export default function LoginClient({ initialStep }: { initialStep: Step }) {
   }
 
   async function signInAsSomeoneElse() {
-    await createSupabaseBrowserClient().auth.signOut();
+    // This browser only (3.0.50): switching account here must not sign the
+    // first account out of every other device.
+    await createSupabaseBrowserClient().auth.signOut({ scope: "local" });
     setStep("password");
     router.replace("/login");
   }
