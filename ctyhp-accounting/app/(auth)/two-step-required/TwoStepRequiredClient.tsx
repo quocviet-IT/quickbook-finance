@@ -9,7 +9,8 @@ export default function TwoStepRequiredClient({ email }: { email: string }) {
   const router = useRouter();
 
   async function signOut() {
-    await createSupabaseBrowserClient().auth.signOut();
+    // This browser only (3.0.50): another device using the account stays signed in.
+    await createSupabaseBrowserClient().auth.signOut({ scope: "local" });
     router.refresh();
     router.push("/login");
   }

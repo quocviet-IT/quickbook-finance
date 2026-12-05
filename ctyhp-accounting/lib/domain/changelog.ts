@@ -48,6 +48,25 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "3.0.50",
+    date: "2026-12-05",
+    headline: "Sign out now signs out of this browser only, so it no longer signs out everyone else using the account.",
+    changes: [
+      {
+        kind: "fixed",
+        title: "Signing out on one device no longer signs out every other",
+        detail:
+          "Sign out used to end every session the account held, on every browser and phone. When several people use the same account, one of them signing out at the end of the day sent everyone else to the sign-in screen, in the middle of whatever they were doing. Sign out now ends this browser's session only. The same holds for Sign out on the no-company page, on the two-step sign-in page, and for Sign in as someone else. One Book has no idle time-out: a session lasts until it is signed out.",
+      },
+      {
+        kind: "added",
+        title: "Sign out everywhere",
+        detail:
+          "The account menu has Sign out everywhere, for a lost device or a password someone else may know. It asks first, and says that every browser and phone signed in with the account, including anyone else using it, will have to sign in again.",
+      },
+    ],
+  },
+  {
     version: "3.0.49",
     date: "2026-12-05",
     headline: "Every month-end pack issued is kept, and the sets of reports you issue can be named.",

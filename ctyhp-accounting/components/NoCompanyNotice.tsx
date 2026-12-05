@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Result, Typography } from "antd";
+import { signOutOf } from "@/lib/client/sign-out";
 
 /**
  * What an account entitled to no company sees.
@@ -23,15 +24,11 @@ export default function NoCompanyNotice({
 }) {
   const router = useRouter();
 
-  // The same two steps AppShell's account menu takes. There is no /logout
-  // route to link to — signing out is a client call.
-  //
-  // The client is fetched on the click. The layout imports this notice, so a
-  // static import here put the Supabase client on every signed-in page.
+  // The same two steps AppShell's account menu takes: this browser only
+  // (3.0.50). There is no /logout route to link to — signing out is a client
+  // call, and signOutOf fetches the Supabase client on the click.
   async function signOut() {
-    const { createSupabaseBrowserClient } = await import("@/lib/db/client");
-    const sb = createSupabaseBrowserClient();
-    await sb.auth.signOut();
+    await signOutOf("local");
     router.refresh();
     router.push("/login");
   }

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import IntentLink from "./IntentLink";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  App,
   Avatar,
   Badge,
   Button,
@@ -19,6 +20,7 @@ import {
   BankOutlined,
   BarChartOutlined,
   BookOutlined,
+  DisconnectOutlined,
   TableOutlined,
   LogoutOutlined,
   DashboardOutlined,
@@ -52,6 +54,8 @@ import { ActiveCompanyProvider } from "./ActiveCompanyContext";
 import CompanySwitcher, { type CompanyChoice } from "./CompanySwitcher";
 import ThemeToggle from "./theme/ThemeToggle";
 import { humanizeStatus } from "@/lib/domain/status-label";
+import { destructiveConfirmProps } from "@/lib/client/destructive-confirm";
+import { signOutOf } from "@/lib/client/sign-out";
 import GlobalSearch from "./GlobalSearch";
 import NewMenu from "./NewMenu";
 import AssistantLauncher from "./assistant/AssistantLauncher";
@@ -308,6 +312,7 @@ export default function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { modal, message } = App.useApp();
   const screens = Grid.useBreakpoint();
   const isMobile = screens.lg === false;
   const collapsed =
@@ -345,14 +350,31 @@ export default function AppShell({
   const activePage = findActivePage(pathname, [...NAV, HELP_NAV_ITEM]);
   const activePageKey = activePage?.key ?? "";
   const activeGroupKey = activePage ? findActiveGroup(activePage.key) : undefined;
+  // This browser only (3.0.50). Before, Sign out ended every session the
+  // account held, and everyone sharing it was sent to the sign-in screen.
   async function signOut() {
-    // Fetched on the click: the Supabase client is otherwise unused by the shell,
-    // and every page would download it for this one button.
-    const { createSupabaseBrowserClient } = await import("@/lib/db/client");
-    const sb = createSupabaseBrowserClient();
-    await sb.auth.signOut();
+    await signOutOf("local");
     router.refresh();
     router.push("/login");
+  }
+
+  function signOutEverywhere() {
+    modal.confirm(
+      destructiveConfirmProps({
+        title: "Sign out on every device?",
+        content: `Every browser and phone signed in as ${email} will have to sign in again, including anyone else using this account. Use this when a device is lost, or the password may be known to someone it should not be.`,
+        okText: "Sign out everywhere",
+        onOk: async () => {
+          const problem = await signOutOf("global");
+          if (problem) {
+            message.error(`The other devices could not be signed out: ${problem}`);
+            return;
+          }
+          router.refresh();
+          router.push("/login");
+        },
+      }),
+    );
   }
 
   function handleCollapse(nextCollapsed: boolean) {
@@ -385,6 +407,12 @@ export default function AppShell({
         label: "Sign out",
         danger: true,
         onClick: signOut,
+      },
+      {
+        key: "sign-out-everywhere",
+        icon: <DisconnectOutlined />,
+        label: "Sign out everywhere…",
+        onClick: signOutEverywhere,
       },
     ],
   };
