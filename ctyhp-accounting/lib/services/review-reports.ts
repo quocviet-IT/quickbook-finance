@@ -25,7 +25,7 @@ export class ReviewReportError extends Error {}
 const fail = (message: string) => new ReviewReportError(message);
 
 /** User id → the name a report shows: the person's name, or their email when they have none. */
-async function actorNames(sb: SupabaseClient): Promise<Map<string, string>> {
+export async function actorNames(sb: SupabaseClient): Promise<Map<string, string>> {
   const { data, error } = await sb.rpc("acc_actor_directory");
   if (error) throw fail(error.message);
   const names = new Map<string, string>();

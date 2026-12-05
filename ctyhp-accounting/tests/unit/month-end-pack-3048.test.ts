@@ -66,9 +66,23 @@ describe("the month a pack covers", () => {
       { periodStart: "2026-11-01", periodEnd: "2026-11-30", status: "open" },
       { periodStart: "2026-12-01", periodEnd: "2026-12-31", status: "open" },
     ];
-    expect(defaultPackMonth(periods, "2026-12-05")).toBe("2026-10");
-    expect(defaultPackMonth([], "2026-12-05")).toBe("2026-11");
-    expect(defaultPackMonth([], "2027-01-03")).toBe("2026-12");
+    expect(defaultPackMonth(periods, "2026-12-05", "2024-03-14")).toBe("2026-10");
+    expect(defaultPackMonth([], "2026-12-05", "2024-03-14")).toBe("2026-11");
+    expect(defaultPackMonth([], "2027-01-03", "2024-03-14")).toBe("2026-12");
+  });
+
+  it("skips a month that ended before the books' first entry (3.0.49)", () => {
+    // Periods set up from January; the first entry was made in March.
+    const periods = ["01", "02", "03", "04"].map((m) => ({
+      periodStart: `2025-${m}-01`,
+      periodEnd: `2025-${m}-${m === "02" ? "28" : m === "04" ? "30" : "31"}`,
+      status: "open",
+    }));
+    expect(defaultPackMonth(periods, "2025-05-10", "2025-03-14")).toBe("2025-03");
+    // An entry on a month's last day still makes that month the one.
+    expect(defaultPackMonth(periods, "2025-05-10", "2025-01-31")).toBe("2025-01");
+    // Nothing posted at all: no open month has anything in it, so the month before today's.
+    expect(defaultPackMonth(periods, "2025-05-10", null)).toBe("2025-04");
   });
 });
 

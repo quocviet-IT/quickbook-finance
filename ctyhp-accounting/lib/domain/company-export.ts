@@ -30,6 +30,7 @@ export const RECORD_KIND_LABELS: Readonly<Record<string, string>> = {
   acc_financial_analysis: "Financial analysis",
   acc_work_policy: "Work queue settings",
   acc_work_item_state: "Work queue item status",
+  acc_month_end_pack: "Named month-end packs",
 };
 
 /** A kind of record as a person would name it, never as its table. */
@@ -57,6 +58,8 @@ export const TABLES_LEFT_OUT: Readonly<Record<string, string>> = {
     "Which documents are numbered from which sequence. The migrations write it, not people, and a restore keeps the copy's own seeded rows.",
   acc_saved_report:
     "Saved reports and kept statement files are files in storage, which the archive does not carry; a row without its file is not a report.",
+  acc_month_end_pack_issue:
+    "Each issued month-end pack is a PDF kept in Saved Reports, in storage the archive does not carry; a row without its PDF is not a pack.",
   acc_feedback_report:
     "Feedback people sent to One Book's developers about the app itself, not part of the company's books.",
   acc_feedback_attachment:
@@ -191,6 +194,8 @@ export const EXPORT_TABLES: readonly string[] = [
   // The work queue: its thresholds, and what was done about each item (0119, 0118).
   "acc_work_policy",
   "acc_work_item_state",
+  // Named month-end packs: a set of reports with a name (0204).
+  "acc_month_end_pack",
   "acc_document_attachment",
   "acc_document_access_log",
   "acc_audit_log",

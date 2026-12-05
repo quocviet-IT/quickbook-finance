@@ -6,7 +6,7 @@ import DataTable from "@/components/ui/DataTable";
 import StatusTag from "@/components/ui/StatusTag";
 import { flexColumn } from "@/components/ui/columns";
 import { COLUMN } from "@/lib/design/table-metrics";
-import { SAVED_REPORT_SOURCE_LABEL, type SavedReportSource } from "@/lib/domain/saved-reports";
+import { SAVED_REPORT_SOURCE_LABEL, type SavedReportKind } from "@/lib/domain/saved-reports";
 import type { SavedReportRow } from "@/lib/services/saved-reports";
 import { archiveSavedReportAction } from "./actions";
 import SaveReportModal from "./SaveReportModal";
@@ -105,12 +105,12 @@ export default function SavedReportsClient({ reports, canManage }: SavedReportsC
             title: "From",
             dataIndex: "source",
             width: SAVED_REPORTS_FIXED_WIDTHS[0],
-            filters: (Object.keys(SAVED_REPORT_SOURCE_LABEL) as SavedReportSource[]).map((key) => ({
+            filters: (Object.keys(SAVED_REPORT_SOURCE_LABEL) as SavedReportKind[]).map((key) => ({
               text: SAVED_REPORT_SOURCE_LABEL[key],
               value: key,
             })),
             onFilter: (value, row) => row.source === value,
-            render: (source: SavedReportSource) => (
+            render: (source: SavedReportKind) => (
               <Tag>{SAVED_REPORT_SOURCE_LABEL[source] ?? source}</Tag>
             ),
           },

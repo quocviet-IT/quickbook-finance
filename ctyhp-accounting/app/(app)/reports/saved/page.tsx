@@ -29,7 +29,7 @@ export default async function SavedReportsPage() {
           />
         }
         title="Saved Reports"
-        description="Reports produced outside One Book, kept as they arrived. Nothing on this page affects a balance."
+        description="Reports kept as they arrived: files from other products, bank statements, and the month-end packs One Book issued. Nothing on this page affects a balance."
       />
       <SavedReportsClient reports={reports} canManage={canWrite(role)} />
     </div>

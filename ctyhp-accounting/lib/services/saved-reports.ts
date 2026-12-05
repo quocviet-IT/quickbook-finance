@@ -6,7 +6,7 @@ import {
   savedReportStoragePath,
   savedReportView,
   type SavedReportRegisterInput,
-  type SavedReportSource,
+  type SavedReportKind,
 } from "@/lib/domain/saved-reports";
 
 export class SavedReportError extends Error {}
@@ -17,7 +17,7 @@ export class SavedReportNotFoundError extends SavedReportError {}
 export interface SavedReportRow {
   id: string;
   title: string;
-  source: SavedReportSource;
+  source: SavedReportKind;
   period_start: string | null;
   period_end: string | null;
   notes: string | null;
