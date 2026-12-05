@@ -48,6 +48,34 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "3.0.48",
+    date: "2026-12-05",
+    headline: "The month-end pack: a month's reports as one PDF, with a cover that says how they tie.",
+    changes: [
+      {
+        kind: "added",
+        title: "Reports › Month-end pack",
+        detail:
+          "Choose a month and the reports once, press Build pack, and the month's reports come as one PDF: a cover, a contents page with each report's first page, and every report after it with the company, the report, the month and the basis at the top of each page and Page X of Y at the foot. Nine reports are chosen to start with: Profit and Loss (the month and the year to date), Balance Sheet, Statement of Cash Flows, Trial Balance, both agings, the Reconciliation Report, the month's close checklist and the Exception Report. Sales Tax Liability, the Journal Report, the General Ledger and Voided and Reversed Entries can be added. This browser remembers the choice. Building a pack needs the Manage supporting documents permission.",
+        route: "/reports/month-end-pack",
+      },
+      {
+        kind: "added",
+        title: "The pack is read at one moment, and its cover says how it ties",
+        detail:
+          "Every report in a pack is read in the same request, so none is a day later than the rest. The cover checks what the chosen reports allow: the Trial Balance's debits against its credits, the Profit and Loss for the year against the Balance Sheet's current year earnings, and the Statement of Cash Flows' ending cash against the cash accounts on the Balance Sheet. A tie that does not hold says what it is out by on each side; it does not stop the pack. A report that cannot be read is listed with the reason, and the rest of the pack is issued.",
+        route: "/reports/month-end-pack",
+      },
+      {
+        kind: "changed",
+        title: "The agings and the Exception Report in a pack say what they show",
+        detail:
+          "An aging lists each invoice or bill dated on or before the day it is run for, at what is still open on it today, so one paid since is not listed. In a pack for a past month that total is not the month-end balance, and the aging says so under its table. The cover does not compare it with the Balance Sheet for that reason. Some of the Exception Report's checks look over all of the books, such as a check number used twice, so in a pack it counts the rows dated outside the month and says why they are there. A report with nothing in the month says so under its column headings.",
+        route: "/reports/ar-aging",
+      },
+    ],
+  },
+  {
     version: "3.0.47",
     date: "2026-12-05",
     headline: "Month-end close is on the Dashboard by default, says how long a month has been left open, and asks why before a month closes with steps undone.",

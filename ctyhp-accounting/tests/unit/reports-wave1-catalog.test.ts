@@ -30,7 +30,8 @@ describe("the Report Center after wave 1", () => {
 
   it("no longer carries Beancount, which lives in the sidebar now", () => {
     expect(REPORT_CATALOG.some((r) => r.href.includes("beancount"))).toBe(false);
-    expect(REPORT_CATALOG).toHaveLength(41);
+    // 42 since 3.0.48 added the Month-end pack.
+    expect(REPORT_CATALOG).toHaveLength(42);
   });
 
   it("asks for audit.read before offering the Change Log, and for nothing else before the rest", () => {
