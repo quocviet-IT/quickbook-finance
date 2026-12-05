@@ -72,7 +72,10 @@ describe("the report bar", () => {
   });
 
   it("puts every report page's bar together from the shared pieces", () => {
-    const clients = files.filter((file) => /^app\/\(app\)\/reports\/[^/]+\/[A-Z][A-Za-z0-9]*Client\.tsx$/.test(file));
+    // Not a report to read but a builder of one PDF from the others (3.0.48):
+    // a month, the reports and Build pack. It has no period, Run or exports of its own.
+    const notAReportView = new Set(["app/(app)/reports/month-end-pack/MonthEndPackClient.tsx"]);
+    const clients = files.filter((file) => /^app\/\(app\)\/reports\/[^/]+\/[A-Z][A-Za-z0-9]*Client\.tsx$/.test(file) && !notAReportView.has(file));
     const bespoke = clients.filter((file) => {
       const source = sources.get(file)!;
       return !/<SimpleReport\b|<ReportBar\b|<OpenDocumentsReport\b|<PartyBalancesReport\b|<PartyActivityReport\b|<CashForecastReport\b/.test(source);

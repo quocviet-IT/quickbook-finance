@@ -148,8 +148,16 @@ export const REPORT_CATALOG: ReportDefinition[] = [
     id: "exception-report",
     title: "Exception Report",
     description:
-      "Twelve checks a reviewer runs by hand: entries posted twice, a check number reused, a balance pointing the wrong way, anything still uncoded, a bank account below zero.",
+      "Seventeen checks a reviewer runs by hand: entries posted twice, a check number reused, a balance pointing the wrong way, anything still uncoded, a transfer booked as income or a loan, a large bill with no document.",
     href: "/reports/exceptions",
+    group: "accounting",
+  },
+  {
+    id: "month-end-pack",
+    title: "Month-end pack",
+    description:
+      "The month's reports as one PDF: a cover that says how they tie, a contents page, and the month and basis on every page. Choose the reports once.",
+    href: "/reports/month-end-pack",
     group: "accounting",
   },
   {

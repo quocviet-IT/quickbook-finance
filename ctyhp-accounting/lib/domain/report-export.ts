@@ -29,6 +29,11 @@ export interface ReportExportSheet {
    * statement. CSV and Excel are data, so they leave these out.
    */
   notes?: { heading: string; text: string }[];
+  /**
+   * Rows the PDF prints bold, by index: the heading row of each account in a
+   * month-end pack's General Ledger (3.0.48). CSV and Excel leave this out.
+   */
+  strongRows?: number[];
 }
 
 export function sanitizeExportFileName(value: string): string {

@@ -1,0 +1,71 @@
+import { z } from "@/lib/zod";
+import { createSupabaseServerClient } from "@/lib/db/server";
+import { packReportKeys } from "@/lib/domain/month-end-pack";
+import { hasPermission } from "@/lib/services/access";
+import { buildMonthEndPack, MonthEndPackError } from "@/lib/services/month-end-pack";
+
+/**
+ * Issue a month-end pack (3.0.48): read the month's chosen reports in this one
+ * request and answer with the PDF. A route rather than a server action because
+ * the answer is a file, and a large company's pack can take more than a page
+ * request's time.
+ *
+ * It only reads. Issuing needs Manage supporting documents, the permission
+ * that keeps a company's reports, which the pack will keep from 3.0.49.
+ */
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 300;
+
+const bodySchema = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  reports: z.array(z.string()).min(1).max(20),
+});
+
+export async function POST(request: Request) {
+  const sb = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await sb.auth.getUser();
+  if (!user) return Response.json({ error: "Sign in to issue a month-end pack." }, { status: 401 });
+  if (!(await hasPermission(sb, "documents.manage"))) {
+    return Response.json({ error: "Issuing a month-end pack needs the Manage supporting documents permission." }, { status: 403 });
+  }
+
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return Response.json({ error: "Send the month and the reports as JSON." }, { status: 400 });
+  }
+  const parsed = bodySchema.safeParse(raw);
+  if (!parsed.success) return Response.json({ error: "Choose a month and at least one report." }, { status: 400 });
+  const reports = packReportKeys(parsed.data.reports);
+  if (reports.length === 0) return Response.json({ error: "Choose at least one report the pack can hold." }, { status: 400 });
+
+  try {
+    const pack = await buildMonthEndPack(sb, {
+      monthKey: parsed.data.month,
+      reports,
+      issuedBy: user.email ?? "a OneBook user",
+      issuedAt: new Date().toISOString(),
+    });
+    const checks = pack.checks.map((c) => ({ label: c.label, ties: c.ties, differenceMinor: c.differenceMinor }));
+    const missing = pack.sections.filter((s) => !s.read).map((s) => s.title);
+    // A Blob, which every runtime takes as a body; a bare Uint8Array is not one by its type.
+    return new Response(new Blob([pack.pdf.bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" }), {
+      status: 200,
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": `attachment; filename="${pack.fileName}.pdf"`,
+        "cache-control": "no-store",
+        "x-pack-pages": String(pack.pdf.pageCount),
+        "x-pack-checks": encodeURIComponent(JSON.stringify(checks)),
+        "x-pack-missing": encodeURIComponent(JSON.stringify(missing)),
+      },
+    });
+  } catch (cause) {
+    const message = cause instanceof MonthEndPackError || cause instanceof Error ? cause.message : "The pack could not be built.";
+    return Response.json({ error: message }, { status: cause instanceof MonthEndPackError ? 400 : 500 });
+  }
+}

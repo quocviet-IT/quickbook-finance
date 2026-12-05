@@ -10,7 +10,7 @@ import { sourceLabel } from "./entry-detail";
 import { journalEntryAmountMinor } from "./journal-entry-amount";
 import { fromMinor } from "./money";
 import { statementDocType, statementPayNote } from "./party-statement";
-import { sanitizeExportFileName, type ReportExportSheet } from "./report-export";
+import { sanitizeExportFileName, type ReportExportColumn, type ReportExportSheet } from "./report-export";
 import { statusLabel, humanizeStatus } from "./status-label";
 import { formatDateRange } from "@/lib/format";
 import type { StatementReport } from "@/lib/services/aging";
@@ -71,6 +71,17 @@ export function partyStatementSheet(
 }
 
 /** The General Ledger for one account: the rows shown, between its opening and closing balance. */
+/** A General Ledger sheet's columns, the same whether or not the account has lines. */
+export const GENERAL_LEDGER_COLUMNS: readonly ReportExportColumn[] = [
+  { key: "date", header: "Date", kind: "text", width: 12 },
+  { key: "entry", header: "Entry", kind: "text", width: 14 },
+  { key: "source", header: "Source", kind: "text", width: 18 },
+  { key: "memo", header: "Memo", kind: "text", width: 40 },
+  { key: "debit", header: "Debit", kind: "money", width: 16 },
+  { key: "credit", header: "Credit", kind: "money", width: 16 },
+  { key: "running", header: "Running", kind: "money", width: 16 },
+];
+
 export function generalLedgerSheet(
   ledger: GeneralLedger,
   rows: readonly GeneralLedgerRow[],
@@ -86,15 +97,7 @@ export function generalLedgerSheet(
     title: "General Ledger",
     subtitle: `${ledger.accountCode} ${ledger.accountName} · ${formatDateRange(when.from, when.to)}`,
     currencyCode: ctx.currencyCode,
-    columns: [
-      { key: "date", header: "Date", kind: "text", width: 12 },
-      { key: "entry", header: "Entry", kind: "text", width: 14 },
-      { key: "source", header: "Source", kind: "text", width: 18 },
-      { key: "memo", header: "Memo", kind: "text", width: 40 },
-      { key: "debit", header: "Debit", kind: "money", width: 16 },
-      { key: "credit", header: "Credit", kind: "money", width: 16 },
-      { key: "running", header: "Running", kind: "money", width: 16 },
-    ],
+    columns: GENERAL_LEDGER_COLUMNS.map((column) => ({ ...column })),
     rows: [
       { date: "", entry: "", source: "", memo: "Opening balance", debit: null, credit: null, running: money(ledger.openingMinor) },
       ...rows.map((row) => ({
