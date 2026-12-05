@@ -12,10 +12,14 @@ import { getBudgetAccountAmounts } from "@/lib/services/budgets";
 import { expectedBackupDate } from "@/lib/domain/backup-schedule";
 import {
   buildExceptionReport,
+  DEFAULT_REVIEW_THRESHOLDS,
+  documentKey,
   futureDatedEntries,
   holdingAccounts,
   journalReferenceRows,
   reconciliationsNoLongerAgreeing,
+  REVIEW_CHECKS,
+  reviewThresholds,
   signedBalance,
   unreconciledBankAccounts,
   yearTotalsFromMonthly,
@@ -25,7 +29,21 @@ import {
   type ExceptionBankAccount,
   type ExceptionPaymentRef,
   type ExceptionReport,
+  type ReviewThresholdUnits,
 } from "@/lib/domain/exceptions";
+import {
+  TRANSFER_WINDOW_DAYS,
+  transferPairs,
+  type ReviewBankLine,
+  type ReviewChartAccount,
+  type ReviewDocument,
+  type ReviewJournalLine,
+  type ReviewLinePosting,
+  type ReviewParty,
+} from "@/lib/domain/exception-review-checks";
+import type { AccountType } from "@/lib/domain/accounts";
+import { hasPermission } from "@/lib/services/access";
+import { listCurrencies } from "@/lib/services/reference";
 import type { AccountRow } from "@/lib/db/types";
 import type { LedgerBalance } from "@/lib/domain/reports";
 import type { TransactionListRow } from "@/lib/domain/transaction-list";
@@ -311,6 +329,322 @@ async function paymentReferences(sb: SupabaseClient): Promise<ExceptionPaymentRe
   return [...customer, ...vendor, ...journal];
 }
 
+/* -------------------------------------------------- the 3.0.46 checks' reads */
+
+/** How many ids go in one `in` filter, so a request line stays well inside what a server accepts. */
+const ID_CHUNK = 150;
+
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** The base currency's decimals, which turn the thresholds' whole units into minor units. */
+async function baseDecimals(sb: SupabaseClient): Promise<number> {
+  const currencies = await listCurrencies(sb);
+  const base = currencies.find((c) => c.is_base) ?? currencies[0];
+  if (!base) throw new ExceptionsError("No base currency is configured");
+  return base.decimal_places;
+}
+
+/** The chart's types and clearing marks, by which the transfer check judges a booking. */
+async function chartTypes(sb: SupabaseClient): Promise<ReviewChartAccount[]> {
+  const out: ReviewChartAccount[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb.from("acc_account").select("id,account_type,is_clearing").order("id").range(from, from + PAGE - 1);
+    if (error) throw new ExceptionsError(error.message);
+    const rows = (data ?? []) as { id: string; account_type: AccountType; is_clearing: boolean | null }[];
+    for (const r of rows) out.push({ id: r.id, accountType: r.account_type, isClearing: Boolean(r.is_clearing) });
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/**
+ * Bank lines from the floor up, dated between `from` and `to`, not pending at
+ * the bank and not withdrawn by it. Lines below the floor are never paired, so
+ * they are not read.
+ */
+async function bankLinesBetween(sb: SupabaseClient, from: string, to: string, floorMinor: number): Promise<ReviewBankLine[]> {
+  const out: ReviewBankLine[] = [];
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await sb
+      .from("acc_bank_transaction")
+      .select("id,bank_account_id,txn_date,description,amount_minor,status")
+      .eq("pending", false)
+      .is("provider_removed_at", null)
+      .gte("txn_date", from)
+      .lte("txn_date", to)
+      .or(`amount_minor.gte.${floorMinor},amount_minor.lte.${-floorMinor}`)
+      .order("id")
+      .range(start, start + PAGE - 1);
+    if (error) throw new ExceptionsError(error.message);
+    const rows = (data ?? []) as Record<string, unknown>[];
+    for (const r of rows) {
+      out.push({
+        id: r.id as string,
+        bankAccountId: r.bank_account_id as string,
+        date: String(r.txn_date).slice(0, 10),
+        description: (r.description as string | null) ?? "",
+        amountMinor: Number(r.amount_minor),
+        status: r.status as ReviewBankLine["status"],
+      });
+    }
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/** Where each of these bank lines was booked, read for the given lines only. */
+async function postingsFor(sb: SupabaseClient, lineIds: readonly string[]): Promise<ReviewLinePosting[]> {
+  const out: ReviewLinePosting[] = [];
+  for (const ids of chunks(lineIds, ID_CHUNK)) {
+    for (let start = 0; ; start += PAGE) {
+      const { data, error } = await sb
+        .rpc("acc_bank_transaction_postings", { p_bank_account_id: null })
+        .in("bank_transaction_id", ids)
+        .order("bank_transaction_id")
+        .order("journal_entry_id")
+        .order("account_id")
+        .range(start, start + PAGE - 1);
+      if (error) throw new ExceptionsError(error.message);
+      const rows = (data ?? []) as Record<string, unknown>[];
+      for (const r of rows) {
+        out.push({
+          bankTransactionId: r.bank_transaction_id as string,
+          journalEntryId: r.journal_entry_id as string,
+          entryNumber: (r.entry_number as string | null) ?? "",
+          accountId: r.account_id as string,
+          accountCode: (r.account_code as string | null) ?? "",
+          accountName: (r.account_name as string | null) ?? "",
+        });
+      }
+      if (rows.length < PAGE) break;
+    }
+  }
+  return out;
+}
+
+/** Every customer, or every vendor, active or not: an inactive twin still splits the history. */
+async function partiesOf(sb: SupabaseClient, table: "acc_customer" | "acc_vendor"): Promise<ReviewParty[]> {
+  const out: ReviewParty[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb.from(table).select("id,name,is_active").order("id").range(from, from + PAGE - 1);
+    if (error) throw new ExceptionsError(error.message);
+    const rows = (data ?? []) as { id: string; name: string | null; is_active: boolean | null }[];
+    for (const r of rows) out.push({ id: r.id, name: r.name ?? "", isActive: r.is_active !== false });
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/** The lines of every posted manual journal entry dated in the period, with each line's account. */
+async function manualJournalLines(sb: SupabaseClient, from: string, to: string): Promise<ReviewJournalLine[]> {
+  const out: ReviewJournalLine[] = [];
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await sb
+      .from("acc_journal_line")
+      .select(
+        "id,journal_entry_id,account_id,debit_minor," +
+          "acc_account!inner(name,account_type,is_clearing)," +
+          "acc_journal_entry!inner(entry_number,entry_date,description,source_type,status)",
+      )
+      .eq("acc_journal_entry.source_type", "manual")
+      .eq("acc_journal_entry.status", "posted")
+      .gte("acc_journal_entry.entry_date", from)
+      .lte("acc_journal_entry.entry_date", to)
+      .order("id")
+      .range(start, start + PAGE - 1);
+    if (error) throw new ExceptionsError(error.message);
+    const rows = (data ?? []) as unknown as Record<string, unknown>[];
+    for (const r of rows) {
+      const account = (r.acc_account ?? {}) as { name?: string; account_type?: AccountType; is_clearing?: boolean | null };
+      const entry = (r.acc_journal_entry ?? {}) as { entry_number?: string; entry_date?: string; description?: string | null };
+      out.push({
+        entryId: r.journal_entry_id as string,
+        entryNumber: entry.entry_number ?? "",
+        entryDate: String(entry.entry_date ?? "").slice(0, 10),
+        description: (entry.description ?? "").trim(),
+        accountId: r.account_id as string,
+        accountName: account.name ?? "",
+        accountType: (account.account_type ?? "expense") as AccountType,
+        isClearing: Boolean(account.is_clearing),
+        debitMinor: Number(r.debit_minor ?? 0),
+      });
+    }
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/** Entries a reversal undid, and the reversals: neither is a round figure anybody chose. */
+async function reversalEntryIds(sb: SupabaseClient): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await sb
+      .from("acc_journal_reversal_link")
+      .select("original_entry_id,reversal_entry_id")
+      .order("original_entry_id")
+      .range(from, from + PAGE - 1);
+    if (error) throw new ExceptionsError(error.message);
+    const rows = (data ?? []) as { original_entry_id: string; reversal_entry_id: string }[];
+    for (const r of rows) {
+      out.add(r.original_entry_id);
+      out.add(r.reversal_entry_id);
+    }
+    if (rows.length < PAGE) return out;
+  }
+}
+
+/** Posted bills and expenses dated in the period, from the threshold up, with their vendor. */
+async function documentsFrom(sb: SupabaseClient, from: string, to: string, thresholdMinor: number): Promise<ReviewDocument[]> {
+  const read = async (kind: ReviewDocument["kind"]): Promise<ReviewDocument[]> => {
+    const out: ReviewDocument[] = [];
+    for (let start = 0; ; start += PAGE) {
+      const query =
+        kind === "bill"
+          ? sb
+              .from("acc_bill")
+              .select("id,bill_number,bill_date,total_minor,status,journal_entry_id,acc_vendor(name)")
+              .in("status", ["open", "partial", "paid"])
+              .gte("bill_date", from)
+              .lte("bill_date", to)
+          : sb
+              .from("acc_expense")
+              .select("id,expense_number,expense_date,total_minor,status,journal_entry_id,acc_vendor(name)")
+              .eq("status", "posted")
+              .gte("expense_date", from)
+              .lte("expense_date", to);
+      const { data, error } = await query.gte("total_minor", thresholdMinor).order("id").range(start, start + PAGE - 1);
+      if (error) throw new ExceptionsError(error.message);
+      const rows = (data ?? []) as Record<string, unknown>[];
+      for (const r of rows) {
+        out.push({
+          kind,
+          id: r.id as string,
+          number: ((kind === "bill" ? r.bill_number : r.expense_number) as string | null) ?? null,
+          date: String(kind === "bill" ? r.bill_date : r.expense_date).slice(0, 10),
+          partyName: named(r.acc_vendor),
+          totalMinor: Number(r.total_minor),
+          journalEntryId: (r.journal_entry_id as string | null) ?? null,
+          status: r.status as string,
+        });
+      }
+      if (rows.length < PAGE) return out;
+    }
+  };
+  const [bills, expenses] = await Promise.all([read("bill"), read("expense")]);
+  return [...bills, ...expenses];
+}
+
+/** Which of these documents carry an active attachment, by `documentKey`. */
+async function attachedTo(sb: SupabaseClient, documents: readonly ReviewDocument[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const byKind = (["bill", "expense"] as const).map((kind) => [kind, documents.filter((d) => d.kind === kind).map((d) => d.id)] as const);
+  for (const [kind, ids] of byKind) {
+    for (const part of chunks(ids, ID_CHUNK)) {
+      const { data, error } = await sb
+        .from("acc_document_attachment")
+        .select("entity_type,entity_id")
+        .eq("status", "active")
+        .eq("entity_type", kind)
+        .in("entity_id", part);
+      if (error) throw new ExceptionsError(error.message);
+      for (const r of (data ?? []) as { entity_type: ReviewDocument["kind"]; entity_id: string }[]) out.add(documentKey(r.entity_type, r.entity_id));
+    }
+  }
+  return out;
+}
+
+/** Said in place of "could not run" when the reader's role, not a failed read, keeps the check from its data. */
+export const NO_DOCUMENTS_PERMISSION = "your role cannot see attached documents, so this check cannot tell which have one";
+
+/** Said for the 3.0.46 checks where a caller asked for the report without them. */
+const LEFT_OUT = "left out of this summary";
+
+/** What the 3.0.46 checks add to the report's input. */
+type ReviewInput = Pick<
+  Parameters<typeof buildExceptionReport>[0],
+  | "chart"
+  | "bankLines"
+  | "linePostings"
+  | "customers"
+  | "vendors"
+  | "manualJournalLines"
+  | "reversedEntryIds"
+  | "documents"
+  | "attachedDocuments"
+  | "thresholds"
+>;
+
+/**
+ * Everything the four 3.0.46 checks read. Each read failing tags only the
+ * checks that stand on it; a role without `documents.read` leaves the
+ * attachment check unavailable with that reason, because every document would
+ * otherwise look as if it had nothing attached.
+ */
+async function readReviewInput(
+  sb: SupabaseClient,
+  from: string,
+  to: string,
+  banks: readonly ExceptionBankAccount[],
+  units: ReviewThresholdUnits,
+  unavailable: CheckKey[],
+  reasons: Partial<Record<CheckKey, string>>,
+): Promise<ReviewInput> {
+  const decimals = await readOr(unavailable, ["transferThrough", "roundJournal", "noAttachment"], 2, () => baseDecimals(sb));
+  const thresholds = reviewThresholds(units, decimals);
+  const [chart, lines, customers, vendors, journal, reversed, canSeeDocuments] = await Promise.all([
+    readOr(unavailable, ["transferThrough"], [] as ReviewChartAccount[], () => chartTypes(sb)),
+    readOr(unavailable, ["transferThrough"], [] as ReviewBankLine[], () =>
+      bankLinesBetween(sb, addDays(from, -TRANSFER_WINDOW_DAYS), addDays(to, TRANSFER_WINDOW_DAYS), thresholds.transferFloorMinor),
+    ),
+    readOr(unavailable, ["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_customer")),
+    readOr(unavailable, ["duplicateNames"], [] as ReviewParty[], () => partiesOf(sb, "acc_vendor")),
+    readOr(unavailable, ["roundJournal"], [] as ReviewJournalLine[], () => manualJournalLines(sb, from, to)),
+    readOr(unavailable, ["roundJournal"], new Set<string>(), () => reversalEntryIds(sb)),
+    readOr(unavailable, ["noAttachment"], false, () => hasPermission(sb, "documents.read")),
+  ]);
+  if (!canSeeDocuments && !unavailable.includes("noAttachment")) {
+    unavailable.push("noAttachment");
+    reasons.noAttachment = NO_DOCUMENTS_PERMISSION;
+  }
+
+  const pairedLines = transferPairs(lines, banks, thresholds.transferFloorMinor).flatMap((p) => [p.out.id, p.in.id]);
+  const [linePostings, documents] = await Promise.all([
+    pairedLines.length === 0
+      ? Promise.resolve([] as ReviewLinePosting[])
+      : readOr(unavailable, ["transferThrough"], [] as ReviewLinePosting[], () => postingsFor(sb, pairedLines)),
+    unavailable.includes("noAttachment")
+      ? Promise.resolve([] as ReviewDocument[])
+      : readOr(unavailable, ["noAttachment"], [] as ReviewDocument[], () => documentsFrom(sb, from, to, thresholds.noAttachmentMinor)),
+  ]);
+  const attachedDocuments =
+    documents.length === 0 || unavailable.includes("noAttachment")
+      ? new Set<string>()
+      : await readOr(unavailable, ["noAttachment"], new Set<string>(), () => attachedTo(sb, documents));
+
+  return {
+    chart,
+    bankLines: lines,
+    linePostings,
+    customers,
+    vendors,
+    manualJournalLines: journal,
+    reversedEntryIds: reversed,
+    documents,
+    attachedDocuments,
+    thresholds,
+  };
+}
+
+export interface ExceptionReportOptions {
+  /**
+   * Run the four checks added in 3.0.46 (the default). The Month-end close card
+   * reads none of them, so it leaves them out rather than wait for their reads.
+   */
+  reviewChecks?: boolean;
+  /** The sizes the reader chose for the round-figure and attachment checks, in whole units. */
+  thresholds?: Partial<ReviewThresholdUnits>;
+}
+
 /**
  * The whole report.
  *
@@ -322,8 +656,10 @@ export async function getExceptionReport(
   from: string,
   to: string,
   today: string,
+  options: ExceptionReportOptions = {},
 ): Promise<ExceptionReport> {
   const unavailable: CheckKey[] = [];
+  const reasons: Partial<Record<CheckKey, string>> = {};
   /** The checks that read balances: without them there is nothing to judge. */
   const BALANCE_CHECKS: readonly CheckKey[] = ["clearing", "wrongWay", "holding", "unreconciled"];
 
@@ -340,8 +676,9 @@ export async function getExceptionReport(
         getTransactionList(sb, addDays(today, 1), "9999-12-31"),
       ),
       // The two reconciliation-integrity checks name their accounts from this
-      // list, so without it neither can say "nothing found".
-      readOr(unavailable, ["unreconciled", "noLongerAgree", "transferOneSide"], [] as BankAccountWithGl[], () => listBankAccounts(sb)),
+      // list, so without it neither can say "nothing found". The 3.0.46
+      // transfer check pairs lines only between the accounts on it.
+      readOr(unavailable, ["unreconciled", "noLongerAgree", "transferOneSide", "transferThrough"], [] as BankAccountWithGl[], () => listBankAccounts(sb)),
       readOr(unavailable, ["unreconciled"], new Map<string, string>(), () =>
         lastReconciledByBankAccount(sb),
       ),
@@ -361,7 +698,26 @@ export async function getExceptionReport(
     creditBase: b.creditBase,
   }));
 
-  const [refs, byMonth, statementAlerts, bankStanding, clearingStanding, statementOverrides, timeZone, reconciliationChanges, transferRows] = await Promise.all([
+  const bankAccounts: ExceptionBankAccount[] = banks.map((b) => ({
+    bankAccountId: b.id,
+    accountId: b.account_id,
+    accountName: b.account_name || b.bank_name,
+    lastReconciledDate: lastReconciled.get(b.id) ?? null,
+  }));
+
+  if (options.reviewChecks === false) {
+    for (const check of REVIEW_CHECKS) {
+      if (!unavailable.includes(check)) unavailable.push(check);
+      reasons[check] = LEFT_OUT;
+    }
+  }
+  const reviewUnits: ReviewThresholdUnits = { ...DEFAULT_REVIEW_THRESHOLDS, ...(options.thresholds ?? {}) };
+  const reviewInput: Promise<ReviewInput> =
+    options.reviewChecks === false
+      ? Promise.resolve({})
+      : readReviewInput(sb, from, to, bankAccounts, reviewUnits, unavailable, reasons);
+
+  const [refs, byMonth, statementAlerts, bankStanding, clearingStanding, statementOverrides, timeZone, reconciliationChanges, transferRows, review] = await Promise.all([
     readOr(unavailable, ["checkNumber", "duplicates"], [] as ExceptionPaymentRef[], () => paymentReferences(sb)),
     readOr(unavailable, ["incomeNoCost"], new Map<string, LedgerBalance[]>(), () =>
       earliest === null
@@ -387,6 +743,8 @@ export async function getExceptionReport(
     readOr(unavailable, ["noLongerAgree"], [] as ReconciliationChange[], () => getReconciliationChanges(sb)),
     // Both legs of every transfer between two bank accounts, and the evidence for an open one.
     readOr(unavailable, ["transferOneSide"], [] as TransferRow[], () => getTransferRows(sb)),
+    // The four 3.0.46 checks, which tag their own failed reads.
+    reviewInput,
   ]);
 
   const yearTotals = yearTotalsFromMonthly(byMonth);
@@ -400,14 +758,8 @@ export async function getExceptionReport(
     ),
   );
 
-  const bankAccounts: ExceptionBankAccount[] = banks.map((b) => ({
-    bankAccountId: b.id,
-    accountId: b.account_id,
-    accountName: b.account_name || b.bank_name,
-    lastReconciledDate: lastReconciled.get(b.id) ?? null,
-  }));
-
   return buildExceptionReport({
+    from,
     to,
     today,
     accounts,
@@ -424,7 +776,9 @@ export async function getExceptionReport(
     transferRows,
     statementOverrides,
     timeZone,
+    ...review,
     unavailable,
+    unavailableReasons: reasons,
   });
 }
 

@@ -1,5 +1,6 @@
 /**
- * The thirteen checks a reviewer runs by hand.
+ * The seventeen checks a reviewer runs by hand. The four added in 3.0.46 live
+ * in `exception-review-checks.ts` and are joined in here.
  *
  * From the client's prototype: "None of these is proof of an error. Each is a
  * question worth answering." Nothing here accuses; each check raises a
@@ -60,12 +61,35 @@ import {
   destinationSentence,
   type TransferRow,
 } from "@/lib/domain/transfer-legs";
+import {
+  DEFAULT_NO_ATTACHMENT_UNITS,
+  DEFAULT_ROUND_JOURNAL_UNITS,
+  documentKey,
+  documentsWithoutAttachment,
+  duplicatePartyNames,
+  ROUND_UNITS,
+  roundNumberJournals,
+  TRANSFER_FLOOR_UNITS,
+  transferThroughCount,
+  transfersBookedThrough,
+  type DuplicateNameGroup,
+  type LineBooking,
+  type NoAttachmentRow,
+  type ReviewBankLine,
+  type ReviewChartAccount,
+  type ReviewDocument,
+  type ReviewJournalLine,
+  type ReviewLinePosting,
+  type ReviewParty,
+  type RoundJournalRow,
+  type TransferThroughGroup,
+} from "@/lib/domain/exception-review-checks";
 
 /** Re-exported so a caller needs one import to build the input, not three. */
 export type { LedgerBalance, TransactionListRow };
 
 /**
- * The thirteen, named once.
+ * The seventeen, named once.
  *
  * The screen draws its section headings from here and the service names a
  * failed read from here, so a check cannot be called two different things in
@@ -85,9 +109,53 @@ export const CHECK_LABEL = {
   noLongerAgree: "Reconciliations that no longer agree",
   statementOverride: "Statements imported out of balance",
   transferOneSide: "Transfers cleared on one side only",
+  transferThrough: "Transfers booked through income, an expense or a loan",
+  roundJournal: "Round-figure journal entries",
+  noAttachment: "Bills and expenses with no document attached",
+  duplicateNames: "Customers or vendors entered twice",
 } as const;
 
 export type CheckKey = keyof typeof CHECK_LABEL;
+
+/** How many checks the report runs: one per label, so the two cannot disagree. */
+export const CHECK_COUNT = Object.keys(CHECK_LABEL).length;
+
+/** The checks added in 3.0.46, which read their own data and can be left out where nobody shows them. */
+export const REVIEW_CHECKS: readonly CheckKey[] = ["transferThrough", "roundJournal", "noAttachment", "duplicateNames"];
+
+/**
+ * The sizes the 3.0.46 checks start from, in whole units of the base currency.
+ * The two the reader may change arrive from the screen; the transfer floor is fixed.
+ */
+export interface ReviewThresholdUnits {
+  roundJournal: number;
+  noAttachment: number;
+}
+
+export const DEFAULT_REVIEW_THRESHOLDS: ReviewThresholdUnits = {
+  roundJournal: DEFAULT_ROUND_JOURNAL_UNITS,
+  noAttachment: DEFAULT_NO_ATTACHMENT_UNITS,
+};
+
+/** The same thresholds in minor units, as the report ran them, so the screen can say what it ran. */
+export interface ReviewThresholds {
+  roundJournalMinor: number;
+  noAttachmentMinor: number;
+  transferFloorMinor: number;
+  /** A round figure is an exact multiple of this. */
+  roundMinor: number;
+}
+
+/** Whole units to minor units at the base currency's decimals. */
+export function reviewThresholds(units: ReviewThresholdUnits, decimals: number): ReviewThresholds {
+  const scale = 10 ** decimals;
+  return {
+    roundJournalMinor: Math.round(units.roundJournal * scale),
+    noAttachmentMinor: Math.round(units.noAttachment * scale),
+    transferFloorMinor: TRANSFER_FLOOR_UNITS * scale,
+    roundMinor: ROUND_UNITS * scale,
+  };
+}
 
 /* ---------------------------------------------------------------- inputs */
 
@@ -773,19 +841,47 @@ export interface ExceptionReportInput {
   statementOverrides?: readonly NamedStatementOverride[];
   /** The company's time zone, in which an override's date and time are printed. Left out, the default time zone. */
   timeZone?: string;
+  /** The period's first day. Only the transfer check (3.0.46) needs it; left out, every transfer up to `to` is judged. */
+  from?: string;
+  /* The 3.0.46 checks. Each one left out finds nothing. */
+  /** The chart's types, by which the transfer check judges where a bank line was booked. */
+  chart?: readonly ReviewChartAccount[];
+  /** Bank lines dated from a few days before the period to a few days after it. */
+  bankLines?: readonly ReviewBankLine[];
+  /** Where each categorised bank line was booked, as `acc_bank_transaction_postings()` returns it. */
+  linePostings?: readonly ReviewLinePosting[];
+  customers?: readonly ReviewParty[];
+  vendors?: readonly ReviewParty[];
+  /** The lines of posted manual journal entries dated in the period. */
+  manualJournalLines?: readonly ReviewJournalLine[];
+  /** Entries a reversal undid, and the reversals themselves. */
+  reversedEntryIds?: ReadonlySet<string>;
+  /** Bills and expenses dated in the period, from the attachment threshold up. */
+  documents?: readonly ReviewDocument[];
+  /** Which of them carry a document, by `documentKey`. */
+  attachedDocuments?: ReadonlySet<string>;
+  /** The sizes the 3.0.46 checks start from. Left out, the defaults at two decimals. */
+  thresholds?: ReviewThresholds;
   /**
    * Checks whose data could not be read. They are reported as unavailable
    * rather than as "nothing found", because a check that could not run and a
    * check that found nothing are opposite answers.
    */
   unavailable: readonly CheckKey[];
+  /**
+   * Why a check could not run, where the reason is not a failed read: running
+   * the report again will not help when the reader's role cannot see the data.
+   */
+  unavailableReasons?: Partial<Record<CheckKey, string>>;
 }
 
 export interface ExceptionReport {
   entriesExamined: number;
   questionsRaised: number;
-  checksRun: 13;
+  checksRun: number;
   unavailable: CheckKey[];
+  /** Why a check could not run, where running the report again would not help. */
+  unavailableReasons: Partial<Record<CheckKey, string>>;
   duplicates: DuplicateGroup[];
   checkNumberClashes: CheckNumberClash[];
   clearing: ClearingRow[];
@@ -801,7 +897,17 @@ export interface ExceptionReport {
   transferOneSide: TransferOneSideRow[];
   /** What the transfer check set aside: not yet checkable, corrected, skipped. */
   transferSummary: TransferSummary;
+  /** Transfers booked through income, an expense or a loan, grouped by how each side was booked. */
+  transferThrough: TransferThroughGroup[];
+  roundJournal: RoundJournalRow[];
+  noAttachment: NoAttachmentRow[];
+  duplicateNames: DuplicateNameGroup[];
+  /** The sizes the 3.0.46 checks ran at, in minor units. */
+  thresholds: ReviewThresholds;
 }
+
+export type { DuplicateNameGroup, LineBooking, NoAttachmentRow, RoundJournalRow, TransferThroughGroup };
+export { documentKey };
 
 /**
  * The reference a duplicate is judged by, keyed on the entry that produced it.
@@ -826,8 +932,31 @@ function referencesByEntry(
   return out;
 }
 
-/** Run all thirteen. Nothing here reads a clock, a database or a file. */
+/** Run all seventeen. Nothing here reads a clock, a database or a file. */
 export function buildExceptionReport(input: ExceptionReportInput): ExceptionReport {
+  const thresholds = input.thresholds ?? reviewThresholds(DEFAULT_REVIEW_THRESHOLDS, 2);
+  // A 3.0.46 check that could not read its data finds nothing rather than
+  // something: half its data would make it ask about rows that are fine.
+  const ran = (check: CheckKey) => !input.unavailable.includes(check);
+  const transferThrough = ran("transferThrough")
+    ? transfersBookedThrough({
+        lines: input.bankLines ?? [],
+        postings: input.linePostings ?? [],
+        banks: input.bankAccounts,
+        chart: input.chart ?? [],
+        from: input.from ?? "0000-01-01",
+        to: input.to,
+        floorMinor: thresholds.transferFloorMinor,
+      })
+    : [];
+  const roundJournal = ran("roundJournal")
+    ? roundNumberJournals(input.manualJournalLines ?? [], input.reversedEntryIds ?? new Set(), thresholds.roundJournalMinor, thresholds.roundMinor)
+    : [];
+  const noAttachment = ran("noAttachment")
+    ? documentsWithoutAttachment(input.documents ?? [], input.attachedDocuments ?? new Set(), thresholds.noAttachmentMinor)
+    : [];
+  const duplicateNames = ran("duplicateNames") ? duplicatePartyNames(input.customers ?? [], input.vendors ?? []) : [];
+
   const balanceByAccountId = new Map<string, number>(
     input.accounts.map((a) => [a.accountId, signedBalance(a)]),
   );
@@ -874,9 +1003,14 @@ export function buildExceptionReport(input: ExceptionReportInput): ExceptionRepo
       belowZero.length +
       noLongerAgree.length +
       statementOverride.length +
-      transfers.rows.length,
-    checksRun: 13,
+      transfers.rows.length +
+      transferThroughCount(transferThrough) +
+      roundJournal.length +
+      noAttachment.length +
+      duplicateNames.length,
+    checksRun: CHECK_COUNT,
     unavailable: [...input.unavailable],
+    unavailableReasons: { ...(input.unavailableReasons ?? {}) },
     duplicates,
     checkNumberClashes,
     clearing,
@@ -891,7 +1025,32 @@ export function buildExceptionReport(input: ExceptionReportInput): ExceptionRepo
     statementOverride,
     transferOneSide: transfers.rows,
     transferSummary: transfers.summary,
+    transferThrough,
+    roundJournal,
+    noAttachment,
+    duplicateNames,
+    thresholds,
   };
+}
+
+/** How a side of a booked-through transfer is named in a sentence: its entry, or that it waits. */
+function bookingPhrase(booking: LineBooking): string {
+  return booking.kind === "waiting" ? "not yet categorized" : booking.entryNumber;
+}
+
+/**
+ * A booked-through transfer as one sentence, for the export:
+ * "Example Checking (JE-000412) to Example Savings (JE-000413), 1 day apart, confirmation Q7M2K9Z4W."
+ */
+export function transferThroughSentence(row: TransferThroughGroup["rows"][number]): string {
+  const apart = row.daysApart === 0 ? "the same day" : `${plural(row.daysApart, "day")} apart`;
+  const reference = row.sharedReference ? `, confirmation ${row.sharedReference}` : "";
+  return `${row.out.accountName} (${bookingPhrase(row.out.booking)}) to ${row.in.accountName} (${bookingPhrase(row.in.booking)}), ${apart}${reference}.`;
+}
+
+/** "Bill BILL-0007", "Expense EXP-0031": how a document without a file is named. */
+export function documentLabel(row: Pick<ReviewDocument, "kind" | "number">): string {
+  return `${row.kind === "bill" ? "Bill" : "Expense"} ${row.number ?? ""}`.trim();
 }
 
 /* ---------------------------------------------------------------- export */
@@ -930,7 +1089,8 @@ export function exceptionReportSheet(report: ExceptionReport, meta: ExceptionShe
 
   const add = (check: CheckKey, found: SheetRow[]) => {
     if (report.unavailable.includes(check)) {
-      rows.push({ check: CHECK_LABEL[check], date: "", type: "", name: "Could not run", account: "", amount: null });
+      const reason = report.unavailableReasons?.[check];
+      rows.push({ check: CHECK_LABEL[check], date: "", type: "", name: reason ? `Could not run: ${reason}` : "Could not run", account: "", amount: null });
     } else if (found.length === 0) {
       rows.push({ check: CHECK_LABEL[check], date: "", type: "", name: "Nothing found", account: "", amount: null });
     } else {
@@ -1071,6 +1231,58 @@ export function exceptionReportSheet(report: ExceptionReport, meta: ExceptionShe
       account: r.openAccountName,
       amount: money(r.amountMinor),
     })),
+  );
+
+  add(
+    "transferThrough",
+    report.transferThrough.flatMap((g) =>
+      g.rows.map((r) => ({
+        check: CHECK_LABEL.transferThrough,
+        date: r.out.date,
+        type: "Transfer",
+        name: transferThroughSentence(r),
+        account: `Out: ${g.outLabel}; in: ${g.inLabel}`,
+        amount: money(r.amountMinor),
+      })),
+    ),
+  );
+
+  add(
+    "roundJournal",
+    report.roundJournal.map((r) => ({
+      check: CHECK_LABEL.roundJournal,
+      date: r.entryDate,
+      type: `Journal entry ${r.entryNumber}`,
+      name: r.description,
+      account: r.accounts.join(" / "),
+      amount: money(r.amountMinor),
+    })),
+  );
+
+  add(
+    "noAttachment",
+    report.noAttachment.map((r) => ({
+      check: CHECK_LABEL.noAttachment,
+      date: r.date,
+      type: documentLabel(r),
+      name: r.partyName,
+      account: "No document attached",
+      amount: money(r.totalMinor),
+    })),
+  );
+
+  add(
+    "duplicateNames",
+    report.duplicateNames.flatMap((g) =>
+      g.parties.map((p) => ({
+        check: CHECK_LABEL.duplicateNames,
+        date: "",
+        type: g.kind === "customer" ? "Customer" : "Vendor",
+        name: p.isActive ? p.name : `${p.name} (inactive)`,
+        account: `Entered ${plural(g.parties.length, "time")}`,
+        amount: null,
+      })),
+    ),
   );
 
   return {

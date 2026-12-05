@@ -48,6 +48,48 @@ export interface Release {
  */
 export const RELEASES: Release[] = [
   {
+    version: "3.0.46",
+    date: "2026-12-05",
+    headline: "The Exception Report asks four more questions: transfers booked as income, expenses or a loan, round-figure journal entries, bills with no document, and names entered twice.",
+    changes: [
+      {
+        kind: "added",
+        title: "Transfers booked through income, an expense or a loan",
+        detail:
+          "The Exception Report now finds money that left one of your bank accounts and arrived in another of them, the same amount within three days, where at least one side was booked to income, an expense, a loan or equity instead of to the other bank account. Booked that way, a transfer inflates sales and costs, or runs a loan up and down. The pairs are grouped by how each side was booked, for example Shareholder Loan on both sides; open a group to see each transfer, with the confirmation number both bank lines carry when there is one, and click an entry number to open the entry. Pairs under $1,000 are left out, and a line that could pair with more than one other line is not guessed at. A transfer routed through a clearing account is not listed.",
+        route: "/reports/exceptions",
+      },
+      {
+        kind: "added",
+        title: "Round-figure journal entries",
+        detail:
+          "Posted manual journal entries for an exact multiple of $1,000, from $5,000, that touch no bank, card or clearing account. These are usually adjusting entries, and a round figure is often an estimate worth a note. Entries since reversed are left out. The starting amount can be changed in the bar above the report, and this browser remembers it.",
+        route: "/reports/exceptions",
+      },
+      {
+        kind: "added",
+        title: "Bills and expenses with no document attached",
+        detail:
+          "Posted bills and expenses from $2,500 in the period that have no document attached, largest first. Click a line to open its entry. The starting amount can be changed in the bar above the report. A role that cannot see attached documents is told so on this check, rather than shown every bill as missing its document.",
+        route: "/reports/exceptions",
+      },
+      {
+        kind: "added",
+        title: "Customers or vendors entered twice",
+        detail:
+          "Customers, or vendors, whose names are the same once capitals, punctuation, spacing and endings such as Inc, LLC or Co are set aside, inactive ones included. A customer and a vendor with the same name are not listed, since one business often both buys and sells.",
+        route: "/reports/exceptions",
+      },
+      {
+        kind: "changed",
+        title: "The Exception Report runs seventeen checks, and the export carries all of them",
+        detail:
+          "Checks run now reads 17. The PDF, Excel and CSV exports have a row for each new check, including Nothing found. The Month-end close card on the Dashboard is unchanged and does not wait for the new checks.",
+        route: "/reports/exceptions",
+      },
+    ],
+  },
+  {
     version: "3.0.45",
     date: "2026-11-17",
     headline: "Table headings stay in view, report labels are easier to read, and forms show which fields are required.",
